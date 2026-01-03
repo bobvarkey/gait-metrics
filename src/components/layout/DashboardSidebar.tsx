@@ -26,6 +26,7 @@ const mainNavItems = [
   { title: 'Dashboard', url: '/', icon: LayoutDashboard },
   { title: 'Patients', url: '/patients', icon: Users },
   { title: 'Assessments', url: '/assessments', icon: Activity },
+  { title: '6-Min Walk Test', url: '/assessments/6mwt', icon: Footprints },
   { title: 'Reports', url: '/reports', icon: FileText },
 ];
 
