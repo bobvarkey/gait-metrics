@@ -8,7 +8,9 @@ export interface PatientTestDetails {
   height: number; // cm
   weight?: number; // kg
   deviceUsed: string;
-  phonePlacement: 'waist' | 'pocket' | 'belt' | 'hand';
+  phonePlacement: 'front_pocket' | 'belt_case' | 'waist' | 'hand';
+  orientation: 'unrestricted' | 'fixed';
+  attachment: 'passive' | 'fixed';
   footwear: 'barefoot' | 'shoes' | 'slippers';
   assistiveDevice: 'none' | 'cane' | 'walker' | 'wheelchair';
   testDate: Date;
