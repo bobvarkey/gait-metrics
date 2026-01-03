@@ -13,6 +13,7 @@ import Comparison from "./pages/Comparison";
 import ClinicalReport from "./pages/ClinicalReport";
 import FreeLivingDashboard from "./pages/FreeLivingDashboard";
 import OpenCapAnalysis from "./pages/OpenCapAnalysis";
+import GaitRecording from "./pages/GaitRecording";
 import NotFound from "./pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -33,6 +34,7 @@ const App = () => (
           <Route path="/clinical-report" element={<ClinicalReport />} />
           <Route path="/free-living" element={<FreeLivingDashboard />} />
           <Route path="/opencap" element={<OpenCapAnalysis />} />
+          <Route path="/gait-recording" element={<GaitRecording />} />
           <Route path="/reports" element={<Reports />} />
           {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
           <Route path="*" element={<NotFound />} />
