@@ -8,6 +8,8 @@ import Patients from "./pages/Patients";
 import Assessments from "./pages/Assessments";
 import Reports from "./pages/Reports";
 import SixMinuteWalkTest from "./pages/SixMinuteWalkTest";
+import TremorAssessment from "./pages/TremorAssessment";
+import Comparison from "./pages/Comparison";
 import NotFound from "./pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -23,6 +25,8 @@ const App = () => (
           <Route path="/patients" element={<Patients />} />
           <Route path="/assessments" element={<Assessments />} />
           <Route path="/assessments/6mwt" element={<SixMinuteWalkTest />} />
+          <Route path="/assessments/tremor" element={<TremorAssessment />} />
+          <Route path="/assessments/compare" element={<Comparison />} />
           <Route path="/reports" element={<Reports />} />
           {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
           <Route path="*" element={<NotFound />} />
