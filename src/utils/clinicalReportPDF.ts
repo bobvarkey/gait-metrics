@@ -53,19 +53,31 @@ export function generateClinicalReportPDF(assessment: ClinicalGaitAssessment): v
   doc.setFontSize(9);
   doc.setFont('helvetica', 'normal');
 
+  const getPhonePlacementLabel = (placement: string) => {
+    switch (placement) {
+      case 'front_pocket': return 'Front trouser pocket, near waist';
+      case 'belt_case': return 'Belt case';
+      case 'waist': return 'Near waist';
+      case 'hand': return 'Hand-held';
+      default: return placement;
+    }
+  };
+
   const patientInfo = [
     ['Patient Name:', patientDetails.patientName],
     ['Age / Sex:', `${patientDetails.age} / ${patientDetails.sex}`],
     ['Height:', `${patientDetails.height} cm`],
     ['Weight:', patientDetails.weight ? `${patientDetails.weight} kg` : 'N/A'],
     ['Device Used:', patientDetails.deviceUsed],
-    ['Phone Placement:', patientDetails.phonePlacement],
+    ['Phone Placement:', getPhonePlacementLabel(patientDetails.phonePlacement)],
+    ['Orientation:', patientDetails.orientation === 'unrestricted' ? 'Unrestricted' : 'Fixed'],
+    ['Attachment:', patientDetails.attachment === 'passive' ? 'Passive (not fixed)' : 'Fixed'],
     ['Footwear:', patientDetails.footwear],
     ['Assistive Device:', patientDetails.assistiveDevice === 'none' ? 'None' : patientDetails.assistiveDevice],
   ];
 
-  const col1 = patientInfo.slice(0, 4);
-  const col2 = patientInfo.slice(4);
+  const col1 = patientInfo.slice(0, 5);
+  const col2 = patientInfo.slice(5);
 
   col1.forEach(([label, value], i) => {
     doc.setTextColor(...mutedColor);
@@ -78,8 +90,16 @@ export function generateClinicalReportPDF(assessment: ClinicalGaitAssessment): v
     doc.setTextColor(...mutedColor);
     doc.text(label, 110, yPos + i * 5);
     doc.setTextColor(...textColor);
-    doc.text(value, 145, yPos + i * 5);
+    doc.text(value, 150, yPos + i * 5);
   });
+
+  // Placement caveat note
+  yPos += 28;
+  doc.setFontSize(8);
+  doc.setTextColor(...mutedColor);
+  doc.setFont('helvetica', 'italic');
+  doc.text('Note: A belt case is ideal, but a front trouser pocket works well enough for clinical gait metrics if handled properly.', 15, yPos);
+  doc.setFont('helvetica', 'normal');
 
   // Section 2: Primary Spatiotemporal Gait Metrics
   yPos += 28;

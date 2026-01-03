@@ -51,7 +51,9 @@ export default function ClinicalReport() {
     sex: 'male' as 'male' | 'female' | 'other',
     height: 170,
     weight: 70,
-    phonePlacement: 'waist' as const,
+    phonePlacement: 'front_pocket' as 'front_pocket' | 'belt_case' | 'waist' | 'hand',
+    orientation: 'unrestricted' as 'unrestricted' | 'fixed',
+    attachment: 'passive' as 'passive' | 'fixed',
     footwear: 'shoes' as const,
     assistiveDevice: 'none' as const,
     testType: 'natural_walk' as const,
@@ -167,6 +169,8 @@ export default function ClinicalReport() {
         weight: patientDetails.weight,
         deviceUsed: 'iPhone',
         phonePlacement: patientDetails.phonePlacement,
+        orientation: patientDetails.orientation,
+        attachment: patientDetails.attachment,
         footwear: patientDetails.footwear,
         assistiveDevice: patientDetails.assistiveDevice,
         testDate: new Date(),
@@ -242,6 +246,8 @@ export default function ClinicalReport() {
         weight: patientDetails.weight,
         deviceUsed: 'iPhone',
         phonePlacement: patientDetails.phonePlacement,
+        orientation: patientDetails.orientation,
+        attachment: patientDetails.attachment,
         footwear: patientDetails.footwear,
         assistiveDevice: patientDetails.assistiveDevice,
         testDate: new Date(),
@@ -417,10 +423,40 @@ export default function ClinicalReport() {
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                              <SelectItem value="waist">Near waist</SelectItem>
-                              <SelectItem value="pocket">Pocket</SelectItem>
-                              <SelectItem value="belt">Belt clip</SelectItem>
+                              <SelectItem value="front_pocket">Front trouser pocket</SelectItem>
+                              <SelectItem value="belt_case">Belt case</SelectItem>
+                              <SelectItem value="waist">Near waist (other)</SelectItem>
                               <SelectItem value="hand">Hand-held</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        <div>
+                          <Label className="text-xs">Orientation</Label>
+                          <Select 
+                            value={patientDetails.orientation}
+                            onValueChange={(v) => setPatientDetails(p => ({ ...p, orientation: v as any }))}
+                          >
+                            <SelectTrigger className="h-9">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="unrestricted">Unrestricted</SelectItem>
+                              <SelectItem value="fixed">Fixed</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        <div>
+                          <Label className="text-xs">Attachment</Label>
+                          <Select 
+                            value={patientDetails.attachment}
+                            onValueChange={(v) => setPatientDetails(p => ({ ...p, attachment: v as any }))}
+                          >
+                            <SelectTrigger className="h-9">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="passive">Passive (not fixed)</SelectItem>
+                              <SelectItem value="fixed">Fixed</SelectItem>
                             </SelectContent>
                           </Select>
                         </div>
