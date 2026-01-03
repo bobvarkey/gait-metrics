@@ -15,11 +15,22 @@ import {
 import { cn } from '@/lib/utils';
 import { recentAssessments } from '@/data/mockGaitData';
 
-const assessmentTypes = [
+type AssessmentType = {
+  id: string;
+  title: string;
+  description: string;
+  icon: any;
+  color: string;
+  href: string;
+  comingSoon?: boolean;
+};
+
+const assessmentTypes: AssessmentType[] = [
   {
     id: '6mwt',
     title: '6-Minute Walk Test',
-    description: 'Measure functional exercise capacity with a timed walking assessment. Supports multiple trials.',
+    description:
+      'Measure functional exercise capacity with a timed walking assessment. Supports multiple trials.',
     icon: Timer,
     color: 'bg-chart-1/10 text-chart-1',
     href: '/assessments/6mwt',
@@ -27,7 +38,8 @@ const assessmentTypes = [
   {
     id: 'tremor',
     title: 'Tremor Assessment',
-    description: 'Detect leg tremor using phone accelerometry. Identifies orthostatic tremor (13-18 Hz).',
+    description:
+      'Detect leg tremor using phone accelerometry. Identifies orthostatic tremor (13-18 Hz).',
     icon: Waves,
     color: 'bg-chart-4/10 text-chart-4',
     href: '/assessments/tremor',
@@ -35,7 +47,8 @@ const assessmentTypes = [
   {
     id: 'compare',
     title: 'Compare Assessments',
-    description: 'Overlay two assessment dates to visualize patient improvement or decline over time.',
+    description:
+      'Overlay two assessment dates to visualize patient improvement or decline over time.',
     icon: GitCompare,
     color: 'bg-chart-3/10 text-chart-3',
     href: '/assessments/compare',
@@ -43,11 +56,10 @@ const assessmentTypes = [
   {
     id: 'gait',
     title: 'Full Gait Analysis',
-    description: 'Comprehensive gait metrics including speed, cadence, and stability.',
+    description: 'Record gait and view real-time corrected acceleration + spectral metrics.',
     icon: Footprints,
     color: 'bg-chart-2/10 text-chart-2',
-    href: '#',
-    comingSoon: true,
+    href: '/gait-recording',
   },
 ];
 

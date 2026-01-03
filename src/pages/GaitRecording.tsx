@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { LineChart, Line, XAxis, YAxis, ResponsiveContainer, Legend } from 'recharts';
+import { BandPowerTrendCard } from '@/components/gait/BandPowerTrendCard';
 import {
   GravityFilter,
   ThreeAxisHighPassFilter,
@@ -29,6 +30,7 @@ import {
   detectPeaks,
   calculateStepVariability,
   computeMagnitudeSpectrum,
+  computeBandPower,
   findDominantFrequency,
 } from '@/utils/signalProcessing';
 
@@ -67,6 +69,11 @@ export default function GaitRecording() {
 
   const [spectrum, setSpectrum] = useState<SpectrumPoint[]>([]);
   const [dominant, setDominant] = useState<SpectrumPoint | null>(null);
+
+  const [gaitBandPower, setGaitBandPower] = useState(0);
+  const [tremorBandPower, setTremorBandPower] = useState(0);
+  const [gaitBandTrend, setGaitBandTrend] = useState<{ t: number; value: number }[]>([]);
+  const [tremorBandTrend, setTremorBandTrend] = useState<{ t: number; value: number }[]>([]);
 
   const gravityFilterRef = useRef(new GravityFilter(0.95));
   const highPassFilterRef = useRef(new ThreeAxisHighPassFilter(0.3, SAMPLE_RATE));
@@ -211,6 +218,10 @@ export default function GaitRecording() {
     setHasMotionData(false);
     setSpectrum([]);
     setDominant(null);
+    setGaitBandPower(0);
+    setTremorBandPower(0);
+    setGaitBandTrend([]);
+    setTremorBandTrend([]);
     setChartData([]);
     setRawReadings([]);
     setCorrectedReadings([]);
@@ -281,6 +292,10 @@ export default function GaitRecording() {
     setHasMotionData(false);
     setSpectrum([]);
     setDominant(null);
+    setGaitBandPower(0);
+    setTremorBandPower(0);
+    setGaitBandTrend([]);
+    setTremorBandTrend([]);
     setChartData([]);
     setRawReadings([]);
     setCorrectedReadings([]);
@@ -295,7 +310,7 @@ export default function GaitRecording() {
     });
   };
 
-  // FFT spectral analysis (run at a low cadence so UI stays smooth)
+  // FFT spectral analysis + band power (run at a low cadence so UI stays smooth)
   useEffect(() => {
     if (!isRecording) return;
 
@@ -307,8 +322,19 @@ export default function GaitRecording() {
         removeMean: true,
         maxHz: 10,
       });
+
       setSpectrum(spec);
       setDominant(findDominantFrequency(spec, { min: 0.5, max: 5 }));
+
+      const gaitPower = computeBandPower(spec, { min: 0.5, max: 3 });
+      const tremorPower = computeBandPower(spec, { min: 3, max: 8 });
+
+      setGaitBandPower(gaitPower);
+      setTremorBandPower(tremorPower);
+
+      const t = (Date.now() - startTimeRef.current) / 1000;
+      setGaitBandTrend(prev => [...prev, { t, value: gaitPower }].slice(-180));
+      setTremorBandTrend(prev => [...prev, { t, value: tremorPower }].slice(-180));
     }, 1000);
 
     return () => window.clearInterval(id);
@@ -447,6 +473,26 @@ export default function GaitRecording() {
             </CardContent>
           </Card>
         )}
+
+        {/* Band-power Trends */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <BandPowerTrendCard
+            title="Gait band power"
+            subtitle="0.5–3 Hz"
+            value={gaitBandPower}
+            unit="a.u."
+            series={gaitBandTrend}
+            stroke="hsl(var(--chart-1))"
+          />
+          <BandPowerTrendCard
+            title="Tremor band power"
+            subtitle="3–8 Hz"
+            value={tremorBandPower}
+            unit="a.u."
+            series={tremorBandTrend}
+            stroke="hsl(var(--chart-4))"
+          />
+        </div>
 
         {/* Live Metrics */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
