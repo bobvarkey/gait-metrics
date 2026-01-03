@@ -428,5 +428,32 @@ export function findDominantFrequency(
   );
   if (filtered.length === 0) return null;
 
-  return filtered.reduce((best, p) => (p.amplitude > best.amplitude ? p : best), filtered[0]);
+  return filtered.reduce(
+    (best, p) => (p.amplitude > best.amplitude ? p : best),
+    filtered[0]
+  );
 }
+
+/**
+ * Compute band power from a magnitude spectrum over a frequency band.
+ *
+ * Notes:
+ * - This uses a simple integral approximation: sum(amplitude^2) * df.
+ * - Units are "arbitrary" but consistent for trend/relative comparisons.
+ */
+export function computeBandPower(
+  spectrum: SpectrumPoint[],
+  bandHz: { min: number; max: number }
+): number {
+  if (spectrum.length < 2) return 0;
+
+  const band = spectrum.filter(
+    p => p.frequency >= bandHz.min && p.frequency <= bandHz.max
+  );
+  if (band.length === 0) return 0;
+
+  const df = spectrum[1].frequency - spectrum[0].frequency;
+  const power = band.reduce((sum, p) => sum + p.amplitude * p.amplitude, 0);
+  return power * df;
+}
+

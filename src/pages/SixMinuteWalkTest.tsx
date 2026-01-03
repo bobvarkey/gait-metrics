@@ -43,6 +43,7 @@ interface TrialResults {
 const SixMinuteWalkTest = () => {
   const { toast } = useToast();
   const [numberOfTrials, setNumberOfTrials] = useState<string>('1');
+  const [testDurationSeconds, setTestDurationSeconds] = useState(360);
   const [currentTrial, setCurrentTrial] = useState(1);
   const [completedTrials, setCompletedTrials] = useState<Trial[]>([]);
   const [phase, setPhase] = useState<TestPhase>('ready');
@@ -52,7 +53,8 @@ const SixMinuteWalkTest = () => {
   const [averagedResults, setAveragedResults] = useState<TrialResults | null>(null);
   const intervalRef = useRef<NodeJS.Timeout | null>(null);
 
-  const expectedDistance = 450;
+  const duration = testDurationSeconds;
+  const expectedDistance = 450 * (duration / 360);
   const totalTrials = parseInt(numberOfTrials);
 
   const formatTime = (seconds: number) => {
@@ -61,7 +63,7 @@ const SixMinuteWalkTest = () => {
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   };
 
-  const progressPercent = ((360 - timeRemaining) / 360) * 100;
+  const progressPercent = duration > 0 ? ((duration - timeRemaining) / duration) * 100 : 0;
 
   const startTest = useCallback(() => {
     setPhase('running');
@@ -110,13 +112,13 @@ const SixMinuteWalkTest = () => {
       clearInterval(intervalRef.current);
     }
     setPhase('ready');
-    setTimeRemaining(360);
+    setTimeRemaining(duration);
     setDistance('');
     setLapDistances([]);
     setCurrentTrial(1);
     setCompletedTrials([]);
     setAveragedResults(null);
-  }, []);
+  }, [duration]);
 
   const addLap = useCallback(() => {
     const dist = parseFloat(distance);
@@ -127,15 +129,16 @@ const SixMinuteWalkTest = () => {
   }, [distance]);
 
   const completeTrial = useCallback(() => {
-    const totalDist = lapDistances.reduce((sum, d) => sum + d, 0) + (parseFloat(distance) || 0);
-    const timeElapsed = 360 - timeRemaining;
+    const totalDist =
+      lapDistances.reduce((sum, d) => sum + d, 0) + (parseFloat(distance) || 0);
+    const timeElapsed = duration - timeRemaining;
 
     const trial: Trial = {
       id: `trial-${currentTrial}`,
       trialNumber: currentTrial,
       distance: totalDist,
-      timeElapsed: timeElapsed > 0 ? timeElapsed : 360,
-      averageSpeed: timeElapsed > 0 ? totalDist / timeElapsed : totalDist / 360,
+      timeElapsed: timeElapsed > 0 ? timeElapsed : duration,
+      averageSpeed: timeElapsed > 0 ? totalDist / timeElapsed : totalDist / duration,
       lapDistances: [...lapDistances],
       completedAt: new Date(),
     };
@@ -146,31 +149,38 @@ const SixMinuteWalkTest = () => {
     if (currentTrial < totalTrials) {
       // More trials to go
       setCurrentTrial((prev) => prev + 1);
-      setTimeRemaining(360);
+      setTimeRemaining(duration);
       setDistance('');
       setLapDistances([]);
       setPhase('ready');
       toast({
         title: `Trial ${currentTrial} Complete`,
-        description: `Distance: ${totalDist.toFixed(0)}m. ${totalTrials - currentTrial} trial(s) remaining.`,
+        description: `Distance: ${totalDist.toFixed(0)}m. ${
+          totalTrials - currentTrial
+        } trial(s) remaining.`,
       });
     } else {
       // All trials complete - calculate average
       calculateAverageResults(updatedTrials);
       setPhase('completed');
     }
-  }, [lapDistances, distance, timeRemaining, currentTrial, totalTrials, completedTrials, toast]);
+  }, [lapDistances, distance, timeRemaining, currentTrial, totalTrials, completedTrials, toast, duration]);
 
   const calculateAverageResults = (trials: Trial[]) => {
     const avgDistance = trials.reduce((sum, t) => sum + t.distance, 0) / trials.length;
     const avgSpeed = trials.reduce((sum, t) => sum + t.averageSpeed, 0) / trials.length;
     const estSteps = Math.round(avgDistance / 0.6);
-    const percentExp = Math.round((avgDistance / expectedDistance) * 100);
+    const percentExp = expectedDistance > 0 ? Math.round((avgDistance / expectedDistance) * 100) : 0;
+
+    const scale = duration / 360;
+    const excellentThreshold = 450 * scale;
+    const goodThreshold = 400 * scale;
+    const moderateThreshold = 300 * scale;
 
     let status: TrialResults['status'] = 'low';
-    if (avgDistance >= 450) status = 'excellent';
-    else if (avgDistance >= 400) status = 'good';
-    else if (avgDistance >= 300) status = 'moderate';
+    if (avgDistance >= excellentThreshold) status = 'excellent';
+    else if (avgDistance >= goodThreshold) status = 'good';
+    else if (avgDistance >= moderateThreshold) status = 'moderate';
 
     setAveragedResults({
       totalDistance: avgDistance,
@@ -210,7 +220,9 @@ const SixMinuteWalkTest = () => {
       <div className="max-w-4xl mx-auto space-y-6">
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-2xl font-semibold text-foreground">6-Minute Walk Test</h1>
+            <h1 className="text-2xl font-semibold text-foreground">
+              {Math.round(testDurationSeconds / 60)}-Minute Walk Test
+            </h1>
             <p className="text-muted-foreground mt-1">
               Measure functional exercise capacity
             </p>
@@ -227,7 +239,28 @@ const SixMinuteWalkTest = () => {
         {phase === 'ready' && currentTrial === 1 && (
           <Card className="p-6 animate-fade-in">
             <h3 className="text-sm font-medium text-muted-foreground mb-3">Test Configuration</h3>
-            <div className="flex items-center gap-4">
+            <div className="flex flex-col md:flex-row md:items-end gap-4">
+              <div className="flex-1 max-w-xs">
+                <label className="text-sm font-medium mb-2 block">Test Duration</label>
+                <Select
+                  value={String(testDurationSeconds)}
+                  onValueChange={(v) => {
+                    const next = parseInt(v);
+                    setTestDurationSeconds(next);
+                    setTimeRemaining(next);
+                  }}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="120">2 Minutes</SelectItem>
+                    <SelectItem value="180">3 Minutes</SelectItem>
+                    <SelectItem value="360">6 Minutes</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
               <div className="flex-1 max-w-xs">
                 <label className="text-sm font-medium mb-2 block">Number of Trials</label>
                 <Select value={numberOfTrials} onValueChange={setNumberOfTrials}>
@@ -241,7 +274,8 @@ const SixMinuteWalkTest = () => {
                   </SelectContent>
                 </Select>
               </div>
-              <div className="pt-6">
+
+              <div className="md:pt-6">
                 <Badge variant="secondary" className="text-sm">
                   <Hash className="h-3 w-3 mr-1" />
                   Results will be {totalTrials > 1 ? 'averaged' : 'from single trial'}
@@ -356,8 +390,8 @@ const SixMinuteWalkTest = () => {
               <div className="max-w-md mx-auto mb-8">
                 <div className="flex justify-between text-xs text-muted-foreground mb-2">
                   <span>0:00</span>
-                  <span>3:00</span>
-                  <span>6:00</span>
+                  <span>{formatTime(Math.floor(testDurationSeconds / 2))}</span>
+                  <span>{formatTime(testDurationSeconds)}</span>
                 </div>
                 <Progress value={progressPercent} className="h-2" />
               </div>
