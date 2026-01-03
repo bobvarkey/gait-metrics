@@ -12,6 +12,7 @@ import {
   ClipboardList,
   BarChart3,
   Video,
+  Radio,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
@@ -37,6 +38,7 @@ const mainNavItems = [
   { title: 'Clinical Report', url: '/clinical-report', icon: ClipboardList },
   { title: 'Free-Living', url: '/free-living', icon: BarChart3 },
   { title: 'OpenCap Video', url: '/opencap', icon: Video },
+  { title: 'Gait Recording', url: '/gait-recording', icon: Radio },
   { title: 'Reports', url: '/reports', icon: FileText },
 ];
 
