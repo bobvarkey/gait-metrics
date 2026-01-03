@@ -5,18 +5,17 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Label } from '@/components/ui/label';
-import { Progress } from '@/components/ui/progress';
-import { 
-  Play, 
-  Square, 
-  RotateCcw, 
-  Activity, 
+import {
+  Play,
+  Square,
+  RotateCcw,
+  Activity,
   Smartphone,
   Waves,
   TrendingUp,
   AlertCircle,
   CheckCircle2,
-  Info
+  Info,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { LineChart, Line, XAxis, YAxis, ResponsiveContainer, Legend } from 'recharts';
@@ -25,9 +24,12 @@ import {
   ThreeAxisHighPassFilter,
   AccelerometerReading,
   GravityCorrectedReading,
+  SpectrumPoint,
   calculateGaitMetricsFromAccel,
   detectPeaks,
   calculateStepVariability,
+  computeMagnitudeSpectrum,
+  findDominantFrequency,
 } from '@/utils/signalProcessing';
 
 interface ChartDataPoint {
@@ -48,6 +50,7 @@ const SAMPLE_RATE = 60; // Hz
 export default function GaitRecording() {
   const [isRecording, setIsRecording] = useState(false);
   const [hasPermission, setHasPermission] = useState<boolean | null>(null);
+  const [hasMotionData, setHasMotionData] = useState(false);
   const [filterMethod, setFilterMethod] = useState<'complementary' | 'highpass'>('complementary');
   const [chartData, setChartData] = useState<ChartDataPoint[]>([]);
   const [rawReadings, setRawReadings] = useState<AccelerometerReading[]>([]);
@@ -62,22 +65,30 @@ export default function GaitRecording() {
     peakMagnitude: 0,
   });
 
+  const [spectrum, setSpectrum] = useState<SpectrumPoint[]>([]);
+  const [dominant, setDominant] = useState<SpectrumPoint | null>(null);
+
   const gravityFilterRef = useRef(new GravityFilter(0.95));
   const highPassFilterRef = useRef(new ThreeAxisHighPassFilter(0.3, SAMPLE_RATE));
+  const correctedReadingsRef = useRef<GravityCorrectedReading[]>([]);
   const startTimeRef = useRef<number>(0);
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const peakThresholdRef = useRef(0.8);
+  const firstSampleTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Check for motion sensor permission
   useEffect(() => {
-    if (typeof DeviceMotionEvent !== 'undefined') {
-      if (typeof (DeviceMotionEvent as any).requestPermission === 'function') {
-        setHasPermission(null); // iOS - need to request
-      } else {
-        setHasPermission(true); // Non-iOS - usually allowed
-      }
+    const supported = typeof window !== 'undefined' && ('DeviceMotionEvent' in window);
+    if (!supported) {
+      setHasPermission(false);
+      return;
+    }
+
+    // iOS requires explicit permission; others typically do not.
+    if (typeof (DeviceMotionEvent as any).requestPermission === 'function') {
+      setHasPermission(null);
     } else {
-      setHasPermission(false); // Not supported
+      setHasPermission(true);
     }
   }, []);
 
@@ -99,6 +110,14 @@ export default function GaitRecording() {
   const handleMotionEvent = useCallback((event: DeviceMotionEvent) => {
     const accel = event.accelerationIncludingGravity;
     if (!accel || accel.x === null || accel.y === null || accel.z === null) return;
+
+    if (!hasMotionData) {
+      setHasMotionData(true);
+      if (firstSampleTimeoutRef.current) {
+        clearTimeout(firstSampleTimeoutRef.current);
+        firstSampleTimeoutRef.current = null;
+      }
+    }
 
     const timestamp = Date.now();
     const reading: AccelerometerReading = {
@@ -134,7 +153,8 @@ export default function GaitRecording() {
     setRawReadings(prev => [...prev, reading]);
     setCorrectedReadings(prev => {
       const updated = [...prev, corrected];
-      
+      correctedReadingsRef.current = updated;
+
       // Detect steps from magnitude peaks
       if (updated.length > 20) {
         const magnitudes = updated.slice(-50).map(r => r.magnitude);
@@ -147,7 +167,7 @@ export default function GaitRecording() {
           }
         }
       }
-      
+
       return updated;
     });
 
@@ -187,6 +207,10 @@ export default function GaitRecording() {
     // Reset state
     gravityFilterRef.current = new GravityFilter(0.95);
     highPassFilterRef.current = new ThreeAxisHighPassFilter(0.3, SAMPLE_RATE);
+    correctedReadingsRef.current = [];
+    setHasMotionData(false);
+    setSpectrum([]);
+    setDominant(null);
     setChartData([]);
     setRawReadings([]);
     setCorrectedReadings([]);
@@ -206,6 +230,12 @@ export default function GaitRecording() {
     // Start motion listener
     window.addEventListener('devicemotion', handleMotionEvent);
 
+    // If we don't receive any events shortly after starting, warn the user.
+    if (firstSampleTimeoutRef.current) clearTimeout(firstSampleTimeoutRef.current);
+    firstSampleTimeoutRef.current = setTimeout(() => {
+      toast.error('No motion data received. Try on a phone (sensors are often blocked on desktop browsers).');
+    }, 2000);
+
     // Start timer
     timerRef.current = setInterval(() => {
       setRecordingTime(t => t + 1);
@@ -217,24 +247,40 @@ export default function GaitRecording() {
   const stopRecording = () => {
     setIsRecording(false);
     window.removeEventListener('devicemotion', handleMotionEvent);
-    
+
+    if (firstSampleTimeoutRef.current) {
+      clearTimeout(firstSampleTimeoutRef.current);
+      firstSampleTimeoutRef.current = null;
+    }
+
     if (timerRef.current) {
       clearInterval(timerRef.current);
       timerRef.current = null;
     }
 
     // Calculate final metrics
-    if (correctedReadings.length > 0) {
-      const metrics = calculateGaitMetricsFromAccel(correctedReadings);
-      const magnitudes = correctedReadings.map(r => r.magnitude);
+    if (correctedReadingsRef.current.length > 0) {
+      const metrics = calculateGaitMetricsFromAccel(correctedReadingsRef.current);
+      const magnitudes = correctedReadingsRef.current.map(r => r.magnitude);
       const peaks = detectPeaks(magnitudes, peakThresholdRef.current, 15);
       const stepMetrics = calculateStepVariability(peaks, SAMPLE_RATE);
 
       toast.success(`Recording complete: ${peaks.length} steps detected, CV: ${stepMetrics.stepTimeCV.toFixed(1)}%`);
+      void metrics; // reserved for future UI cards
+    } else {
+      toast.error('No samples captured');
     }
   };
 
   const resetRecording = () => {
+    if (firstSampleTimeoutRef.current) {
+      clearTimeout(firstSampleTimeoutRef.current);
+      firstSampleTimeoutRef.current = null;
+    }
+    correctedReadingsRef.current = [];
+    setHasMotionData(false);
+    setSpectrum([]);
+    setDominant(null);
     setChartData([]);
     setRawReadings([]);
     setCorrectedReadings([]);
@@ -248,6 +294,25 @@ export default function GaitRecording() {
       peakMagnitude: 0,
     });
   };
+
+  // FFT spectral analysis (run at a low cadence so UI stays smooth)
+  useEffect(() => {
+    if (!isRecording) return;
+
+    const id = window.setInterval(() => {
+      const mags = correctedReadingsRef.current.map(r => r.magnitude);
+      const spec = computeMagnitudeSpectrum(mags, SAMPLE_RATE, {
+        nfft: 256,
+        window: 'hann',
+        removeMean: true,
+        maxHz: 10,
+      });
+      setSpectrum(spec);
+      setDominant(findDominantFrequency(spec, { min: 0.5, max: 5 }));
+    }, 1000);
+
+    return () => window.clearInterval(id);
+  }, [isRecording]);
 
   // Cleanup on unmount
   useEffect(() => {
@@ -268,6 +333,11 @@ export default function GaitRecording() {
   // Calculate cadence from step count and time
   const currentCadence = recordingTime > 10 ? Math.round((stepCount / recordingTime) * 60) : 0;
 
+  const spectrumChartData = spectrum.map(p => ({
+    frequency: Number(p.frequency.toFixed(2)),
+    amplitude: p.amplitude,
+  }));
+
   return (
     <DashboardLayout>
       <div className="space-y-6">
@@ -281,10 +351,16 @@ export default function GaitRecording() {
             <p className="text-muted-foreground">Real-time gravity-corrected acceleration visualization</p>
           </div>
           <div className="flex items-center gap-2">
-            {hasPermission === true && (
+            {hasPermission === true && hasMotionData && (
               <Badge variant="outline" className="gap-1">
-                <CheckCircle2 className="h-3 w-3 text-green-500" />
-                Sensors Ready
+                <CheckCircle2 className="h-3 w-3 text-status-normal" />
+                Sensors Streaming
+              </Badge>
+            )}
+            {hasPermission === true && !hasMotionData && (
+              <Badge variant="outline" className="gap-1">
+                <AlertCircle className="h-3 w-3 text-status-warning" />
+                Waiting for sensor data
               </Badge>
             )}
             {hasPermission === false && (
@@ -349,7 +425,7 @@ export default function GaitRecording() {
             <CardContent className="pt-6">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-4">
-                  <div className="h-3 w-3 rounded-full bg-red-500 animate-pulse" />
+                  <div className="h-3 w-3 rounded-full bg-status-critical animate-pulse" />
                   <span className="font-medium">Recording...</span>
                   <span className="text-2xl font-mono">{formatTime(recordingTime)}</span>
                 </div>
@@ -441,9 +517,9 @@ export default function GaitRecording() {
                       tickFormatter={(v) => `${v}`}
                     />
                     <Legend wrapperStyle={{ fontSize: 10 }} />
-                    <Line type="monotone" dataKey="rawX" stroke="#ef4444" dot={false} strokeWidth={1} name="X" />
-                    <Line type="monotone" dataKey="rawY" stroke="#22c55e" dot={false} strokeWidth={1} name="Y" />
-                    <Line type="monotone" dataKey="rawZ" stroke="#3b82f6" dot={false} strokeWidth={1} name="Z" />
+                    <Line type="monotone" dataKey="rawX" stroke="hsl(var(--chart-4))" dot={false} strokeWidth={1} name="X" />
+                    <Line type="monotone" dataKey="rawY" stroke="hsl(var(--chart-2))" dot={false} strokeWidth={1} name="Y" />
+                    <Line type="monotone" dataKey="rawZ" stroke="hsl(var(--chart-1))" dot={false} strokeWidth={1} name="Z" />
                   </LineChart>
                 </ResponsiveContainer>
               </div>
@@ -474,9 +550,9 @@ export default function GaitRecording() {
                       tickFormatter={(v) => `${v}`}
                     />
                     <Legend wrapperStyle={{ fontSize: 10 }} />
-                    <Line type="monotone" dataKey="corrX" stroke="#ef4444" dot={false} strokeWidth={1} name="X" />
-                    <Line type="monotone" dataKey="corrY" stroke="#22c55e" dot={false} strokeWidth={1} name="Y" />
-                    <Line type="monotone" dataKey="corrZ" stroke="#3b82f6" dot={false} strokeWidth={1} name="Z" />
+                    <Line type="monotone" dataKey="corrX" stroke="hsl(var(--chart-4))" dot={false} strokeWidth={1} name="X" />
+                    <Line type="monotone" dataKey="corrY" stroke="hsl(var(--chart-2))" dot={false} strokeWidth={1} name="Y" />
+                    <Line type="monotone" dataKey="corrZ" stroke="hsl(var(--chart-1))" dot={false} strokeWidth={1} name="Z" />
                   </LineChart>
                 </ResponsiveContainer>
               </div>
@@ -529,6 +605,72 @@ export default function GaitRecording() {
             </CardContent>
           </Card>
         </div>
+
+        {/* Spectral Analysis */}
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-base flex items-center justify-between gap-2">
+              <span className="flex items-center gap-2">
+                <TrendingUp className="h-4 w-4" />
+                Spectral Analysis (FFT)
+              </span>
+              {dominant && (
+                <Badge variant="outline" className="font-mono">
+                  Dominant: {dominant.frequency.toFixed(2)} Hz
+                </Badge>
+              )}
+            </CardTitle>
+            <CardDescription>
+              Dominant frequency is searched in 0.5-5 Hz (typical gait cadence range).
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            {spectrumChartData.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                Start recording to compute a live spectrum of the gravity-corrected acceleration magnitude.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center gap-3 text-sm">
+                  <div className="px-3 py-2 rounded-md bg-muted/50">
+                    <span className="text-muted-foreground">Window: </span>
+                    <span className="font-medium">Hann</span>
+                  </div>
+                  <div className="px-3 py-2 rounded-md bg-muted/50">
+                    <span className="text-muted-foreground">NFFT: </span>
+                    <span className="font-medium">256</span>
+                  </div>
+                  <div className="px-3 py-2 rounded-md bg-muted/50">
+                    <span className="text-muted-foreground">Band: </span>
+                    <span className="font-medium">0-10 Hz</span>
+                  </div>
+                </div>
+
+                <div className="h-[220px]">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <LineChart data={spectrumChartData}>
+                      <XAxis
+                        dataKey="frequency"
+                        tick={{ fontSize: 10 }}
+                        tickFormatter={(v) => `${Number(v).toFixed(1)} Hz`}
+                      />
+                      <YAxis tick={{ fontSize: 10 }} />
+                      <Legend wrapperStyle={{ fontSize: 10 }} />
+                      <Line
+                        type="monotone"
+                        dataKey="amplitude"
+                        stroke="hsl(var(--chart-3))"
+                        dot={false}
+                        strokeWidth={2}
+                        name="Magnitude spectrum"
+                      />
+                    </LineChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            )}
+          </CardContent>
+        </Card>
 
         {/* Method Info */}
         <Card>

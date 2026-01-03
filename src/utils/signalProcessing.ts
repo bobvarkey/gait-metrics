@@ -329,7 +329,7 @@ export function lowPassFilter(values: number[], alpha: number = 0.2): number[] {
  */
 export function movingAverage(values: number[], windowSize: number = 5): number[] {
   if (values.length < windowSize) return values;
-  
+
   const result: number[] = [];
   for (let i = 0; i < values.length; i++) {
     const start = Math.max(0, i - Math.floor(windowSize / 2));
@@ -338,4 +338,95 @@ export function movingAverage(values: number[], windowSize: number = 5): number[
     result.push(window.reduce((a, b) => a + b, 0) / window.length);
   }
   return result;
+}
+
+export interface SpectrumPoint {
+  frequency: number; // Hz
+  amplitude: number; // arbitrary units
+}
+
+type WindowFunction = 'hann' | 'none';
+
+function applyWindow(values: number[], window: WindowFunction): number[] {
+  if (window === 'none') return values;
+
+  // Hann window
+  const N = values.length;
+  return values.map((v, n) => {
+    const w = 0.5 * (1 - Math.cos((2 * Math.PI * n) / (N - 1)));
+    return v * w;
+  });
+}
+
+function nextPow2(n: number): number {
+  let p = 1;
+  while (p < n) p <<= 1;
+  return p;
+}
+
+/**
+ * Compute a magnitude spectrum (FFT-style) for a real-valued signal.
+ * Uses a DFT (O(N^2)) intentionally (simple + reliable) and caps N for realtime UI.
+ */
+export function computeMagnitudeSpectrum(
+  values: number[],
+  sampleRate: number,
+  options?: {
+    nfft?: number;
+    window?: WindowFunction;
+    removeMean?: boolean;
+    maxHz?: number;
+  }
+): SpectrumPoint[] {
+  if (values.length < 32 || sampleRate <= 0) return [];
+
+  const window = options?.window ?? 'hann';
+  const removeMean = options?.removeMean ?? true;
+  const desiredN = options?.nfft ?? 256;
+
+  // choose N: <= desiredN and power-of-two (for consistent bin spacing)
+  const N = Math.min(nextPow2(Math.min(values.length, desiredN)), desiredN);
+  const slice = values.slice(-N);
+
+  const mean = removeMean ? slice.reduce((s, v) => s + v, 0) / slice.length : 0;
+  const detrended = slice.map(v => v - mean);
+  const x = applyWindow(detrended, window);
+
+  const half = Math.floor(N / 2);
+  const maxHz = options?.maxHz ?? sampleRate / 2;
+  const maxK = Math.min(half, Math.floor((maxHz * N) / sampleRate));
+
+  const spectrum: SpectrumPoint[] = [];
+  for (let k = 0; k <= maxK; k++) {
+    let re = 0;
+    let im = 0;
+    for (let n = 0; n < N; n++) {
+      const angle = (2 * Math.PI * k * n) / N;
+      re += x[n] * Math.cos(angle);
+      im -= x[n] * Math.sin(angle);
+    }
+
+    // Scale: normalize and convert to single-sided amplitude spectrum
+    let amp = Math.sqrt(re * re + im * im) / N;
+    if (k !== 0 && k !== half) amp *= 2;
+
+    spectrum.push({
+      frequency: (k * sampleRate) / N,
+      amplitude: amp,
+    });
+  }
+
+  return spectrum;
+}
+
+export function findDominantFrequency(
+  spectrum: SpectrumPoint[],
+  rangeHz: { min: number; max: number }
+): SpectrumPoint | null {
+  const filtered = spectrum.filter(
+    p => p.frequency >= rangeHz.min && p.frequency <= rangeHz.max
+  );
+  if (filtered.length === 0) return null;
+
+  return filtered.reduce((best, p) => (p.amplitude > best.amplitude ? p : best), filtered[0]);
 }
