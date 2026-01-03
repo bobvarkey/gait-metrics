@@ -9,8 +9,8 @@ import {
   Activity,
   ArrowRight,
   Calendar,
-  User,
-  Clock,
+  GitCompare,
+  Waves,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { recentAssessments } from '@/data/mockGaitData';
@@ -19,10 +19,26 @@ const assessmentTypes = [
   {
     id: '6mwt',
     title: '6-Minute Walk Test',
-    description: 'Measure functional exercise capacity with a timed walking assessment.',
+    description: 'Measure functional exercise capacity with a timed walking assessment. Supports multiple trials.',
     icon: Timer,
     color: 'bg-chart-1/10 text-chart-1',
     href: '/assessments/6mwt',
+  },
+  {
+    id: 'tremor',
+    title: 'Tremor Assessment',
+    description: 'Detect leg tremor using phone accelerometry. Identifies orthostatic tremor (13-18 Hz).',
+    icon: Waves,
+    color: 'bg-chart-4/10 text-chart-4',
+    href: '/assessments/tremor',
+  },
+  {
+    id: 'compare',
+    title: 'Compare Assessments',
+    description: 'Overlay two assessment dates to visualize patient improvement or decline over time.',
+    icon: GitCompare,
+    color: 'bg-chart-3/10 text-chart-3',
+    href: '/assessments/compare',
   },
   {
     id: 'gait',
@@ -30,15 +46,6 @@ const assessmentTypes = [
     description: 'Comprehensive gait metrics including speed, cadence, and stability.',
     icon: Footprints,
     color: 'bg-chart-2/10 text-chart-2',
-    href: '#',
-    comingSoon: true,
-  },
-  {
-    id: 'balance',
-    title: 'Balance Assessment',
-    description: 'Evaluate postural stability and fall risk factors.',
-    icon: Activity,
-    color: 'bg-chart-3/10 text-chart-3',
     href: '#',
     comingSoon: true,
   },
@@ -64,7 +71,7 @@ const AssessmentsPage = () => {
         </div>
 
         {/* Assessment Types */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {assessmentTypes.map((type) => (
             <Card
               key={type.id}
@@ -90,7 +97,7 @@ const AssessmentsPage = () => {
               {!type.comingSoon ? (
                 <Link to={type.href}>
                   <Button className="w-full">
-                    Start Assessment
+                    {type.id === 'compare' ? 'Compare Now' : 'Start Assessment'}
                     <ArrowRight className="h-4 w-4 ml-2" />
                   </Button>
                 </Link>

@@ -7,6 +7,8 @@ import {
   Settings,
   HelpCircle,
   Footprints,
+  Waves,
+  GitCompare,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
@@ -27,6 +29,8 @@ const mainNavItems = [
   { title: 'Patients', url: '/patients', icon: Users },
   { title: 'Assessments', url: '/assessments', icon: Activity },
   { title: '6-Min Walk Test', url: '/assessments/6mwt', icon: Footprints },
+  { title: 'Tremor Assessment', url: '/assessments/tremor', icon: Waves },
+  { title: 'Compare', url: '/assessments/compare', icon: GitCompare },
   { title: 'Reports', url: '/reports', icon: FileText },
 ];
 
