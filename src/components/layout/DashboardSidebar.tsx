@@ -10,6 +10,8 @@ import {
   Waves,
   GitCompare,
   ClipboardList,
+  BarChart3,
+  Video,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
@@ -33,6 +35,8 @@ const mainNavItems = [
   { title: 'Tremor Assessment', url: '/assessments/tremor', icon: Waves },
   { title: 'Compare', url: '/assessments/compare', icon: GitCompare },
   { title: 'Clinical Report', url: '/clinical-report', icon: ClipboardList },
+  { title: 'Free-Living', url: '/free-living', icon: BarChart3 },
+  { title: 'OpenCap Video', url: '/opencap', icon: Video },
   { title: 'Reports', url: '/reports', icon: FileText },
 ];
 
