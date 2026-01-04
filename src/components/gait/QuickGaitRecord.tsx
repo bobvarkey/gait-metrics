@@ -5,7 +5,7 @@ import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { Play, Square, Save, RotateCcw, Activity, AlertCircle, CheckCircle2, Footprints, Scale, RotateCw, Share2, Copy, Clock } from 'lucide-react';
+import { Play, Square, Save, RotateCcw, Activity, AlertCircle, CheckCircle2, Footprints, Scale, RotateCw, Share2, Copy, Clock, BarChart3 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   GravityFilter,
@@ -73,6 +73,8 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
   const [metricsTab, setMetricsTab] = useState('basic');
   const [stepPulse, setStepPulse] = useState(false);
   const [audioEnabled, setAudioEnabled] = useState(true);
+  const [isAnalysing, setIsAnalysing] = useState(false);
+  const [analysisComplete, setAnalysisComplete] = useState(false);
   
   const audioContextRef = useRef<AudioContext | null>(null);
   
@@ -492,8 +494,12 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
 
     if (correctedReadingsRef.current.length > 50) {
       setCanSave(true);
+      // Auto-analysis when recording stops
+      setIsAnalysing(true);
       runAnalysis();
-      toast.success(`Recording complete: ${stepCount} steps`);
+      setIsAnalysing(false);
+      setAnalysisComplete(true);
+      toast.success(`Recording complete: ${stepCount} steps - Analysis ready`);
     } else {
       toast.error('Not enough data captured');
     }
@@ -579,6 +585,7 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
     });
     setGaitBandPower(0);
     setTremorBandPower(0);
+    setAnalysisComplete(false);
   };
 
   const formatTime = (s: number) => {
@@ -788,6 +795,30 @@ BAND POWER
           <Button onClick={resetRecording} size="sm" variant="outline" disabled={isRecording} className="gap-2">
             <RotateCcw className="h-4 w-4" />
             Reset
+          </Button>
+          
+          {/* Analyse Now Button */}
+          <Button 
+            onClick={() => {
+              if (correctedReadingsRef.current.length > 50) {
+                setIsAnalysing(true);
+                runAnalysis();
+                setTimeout(() => {
+                  setIsAnalysing(false);
+                  setAnalysisComplete(true);
+                  toast.success('Analysis complete!');
+                }, 300);
+              } else {
+                toast.error('Not enough data to analyse');
+              }
+            }} 
+            size="sm" 
+            variant={analysisComplete ? "secondary" : "default"}
+            disabled={isRecording || correctedReadingsRef.current.length < 50}
+            className="gap-2"
+          >
+            <BarChart3 className={`h-4 w-4 ${isAnalysing ? 'animate-pulse' : ''}`} />
+            {isAnalysing ? 'Analysing...' : analysisComplete ? 'Re-analyse' : 'Analyse Now'}
           </Button>
           
           {/* Share Metrics Dialog */}
