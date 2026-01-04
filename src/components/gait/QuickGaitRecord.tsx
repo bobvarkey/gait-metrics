@@ -62,7 +62,20 @@ interface LiveMetricsState {
 }
 
 export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: QuickGaitRecordProps) {
-  const { addSession } = useGaitSessions();
+  const { addSession, sessions } = useGaitSessions();
+  
+  // Get previous sessions for this patient for trend comparison
+  const previousSessions = sessions.filter(s => 
+    patientId ? s.patientId === patientId : true
+  ).slice(0, 5); // Last 5 sessions
+  
+  const lastSession = previousSessions[0];
+  const avgPreviousMetrics = previousSessions.length > 0 ? {
+    cadence: previousSessions.reduce((sum, s) => sum + (s.metrics?.cadence || 0), 0) / previousSessions.length,
+    speed: previousSessions.reduce((sum, s) => sum + (s.metrics?.walkingSpeed || 0), 0) / previousSessions.length,
+    stepLength: previousSessions.reduce((sum, s) => sum + (s.metrics?.stepLength || 0), 0) / previousSessions.length,
+    walkingAsymmetry: previousSessions.reduce((sum, s) => sum + (s.metrics?.walkingAsymmetry || 0), 0) / previousSessions.length,
+  } : null;
   
   const [isRecording, setIsRecording] = useState(false);
   const [hasPermission, setHasPermission] = useState<boolean | null>(null);
@@ -243,7 +256,7 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
         }
       }
     }
-  }, [hasMotionData]);
+  }, [hasMotionData, playStepBeep]);
 
   // Comprehensive analysis function
   const runAnalysis = useCallback(() => {
@@ -1048,6 +1061,101 @@ BAND POWER
                   </div>
                 </div>
               </div>
+
+              {/* Trend Comparison */}
+              {avgPreviousMetrics && previousSessions.length > 0 && (
+                <div className="space-y-2">
+                  <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                    Trend vs Previous {previousSessions.length} Session{previousSessions.length > 1 ? 's' : ''}
+                  </h4>
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+                    {/* Cadence Trend */}
+                    <div className="p-2 rounded-lg bg-muted/50 border">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] text-muted-foreground">Cadence</span>
+                        {liveMetrics.cadence > avgPreviousMetrics.cadence * 1.05 ? (
+                          <TrendingUp className="h-3 w-3 text-green-500" />
+                        ) : liveMetrics.cadence < avgPreviousMetrics.cadence * 0.95 ? (
+                          <TrendingDown className="h-3 w-3 text-red-500" />
+                        ) : (
+                          <Minus className="h-3 w-3 text-muted-foreground" />
+                        )}
+                      </div>
+                      <p className="text-xs font-medium">
+                        {liveMetrics.cadence.toFixed(0)} vs {avgPreviousMetrics.cadence.toFixed(0)}
+                      </p>
+                      <p className="text-[10px] text-muted-foreground">
+                        {((liveMetrics.cadence - avgPreviousMetrics.cadence) / avgPreviousMetrics.cadence * 100).toFixed(1)}% change
+                      </p>
+                    </div>
+
+                    {/* Speed Trend */}
+                    <div className="p-2 rounded-lg bg-muted/50 border">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] text-muted-foreground">Speed</span>
+                        {liveMetrics.speed > avgPreviousMetrics.speed * 1.05 ? (
+                          <TrendingUp className="h-3 w-3 text-green-500" />
+                        ) : liveMetrics.speed < avgPreviousMetrics.speed * 0.95 ? (
+                          <TrendingDown className="h-3 w-3 text-red-500" />
+                        ) : (
+                          <Minus className="h-3 w-3 text-muted-foreground" />
+                        )}
+                      </div>
+                      <p className="text-xs font-medium">
+                        {liveMetrics.speed.toFixed(2)} vs {avgPreviousMetrics.speed.toFixed(2)} m/s
+                      </p>
+                      <p className="text-[10px] text-muted-foreground">
+                        {avgPreviousMetrics.speed > 0 ? ((liveMetrics.speed - avgPreviousMetrics.speed) / avgPreviousMetrics.speed * 100).toFixed(1) : '0'}% change
+                      </p>
+                    </div>
+
+                    {/* Step Length Trend */}
+                    <div className="p-2 rounded-lg bg-muted/50 border">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] text-muted-foreground">Step Length</span>
+                        {liveMetrics.stepLength > avgPreviousMetrics.stepLength * 1.05 ? (
+                          <TrendingUp className="h-3 w-3 text-green-500" />
+                        ) : liveMetrics.stepLength < avgPreviousMetrics.stepLength * 0.95 ? (
+                          <TrendingDown className="h-3 w-3 text-red-500" />
+                        ) : (
+                          <Minus className="h-3 w-3 text-muted-foreground" />
+                        )}
+                      </div>
+                      <p className="text-xs font-medium">
+                        {liveMetrics.stepLength.toFixed(2)} vs {avgPreviousMetrics.stepLength.toFixed(2)} m
+                      </p>
+                      <p className="text-[10px] text-muted-foreground">
+                        {avgPreviousMetrics.stepLength > 0 ? ((liveMetrics.stepLength - avgPreviousMetrics.stepLength) / avgPreviousMetrics.stepLength * 100).toFixed(1) : '0'}% change
+                      </p>
+                    </div>
+
+                    {/* Asymmetry Trend (lower is better) */}
+                    <div className="p-2 rounded-lg bg-muted/50 border">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] text-muted-foreground">Asymmetry</span>
+                        {liveMetrics.walkingAsymmetry < avgPreviousMetrics.walkingAsymmetry * 0.95 ? (
+                          <TrendingUp className="h-3 w-3 text-green-500" />
+                        ) : liveMetrics.walkingAsymmetry > avgPreviousMetrics.walkingAsymmetry * 1.05 ? (
+                          <TrendingDown className="h-3 w-3 text-red-500" />
+                        ) : (
+                          <Minus className="h-3 w-3 text-muted-foreground" />
+                        )}
+                      </div>
+                      <p className="text-xs font-medium">
+                        {liveMetrics.walkingAsymmetry.toFixed(1)} vs {avgPreviousMetrics.walkingAsymmetry.toFixed(1)}%
+                      </p>
+                      <p className="text-[10px] text-muted-foreground">
+                        {avgPreviousMetrics.walkingAsymmetry > 0 ? ((liveMetrics.walkingAsymmetry - avgPreviousMetrics.walkingAsymmetry) / avgPreviousMetrics.walkingAsymmetry * 100).toFixed(1) : '0'}% change
+                      </p>
+                    </div>
+                  </div>
+                  {lastSession && (
+                    <p className="text-[10px] text-muted-foreground">
+                      Last session: {new Date(lastSession.timestamp).toLocaleDateString()}
+                    </p>
+                  )}
+                </div>
+              )}
 
               {/* Recommendations */}
               <div className="space-y-2">
