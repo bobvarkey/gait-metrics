@@ -201,6 +201,9 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
     }
   };
 
+  // Use ref to track if we've received motion data to avoid stale closure
+  const hasMotionDataRef = useRef(false);
+  
   const handleMotionEvent = useCallback((event: DeviceMotionEvent) => {
     const accel = event.accelerationIncludingGravity;
     if (!accel || accel.x === null || accel.y === null || accel.z === null) {
@@ -208,8 +211,9 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
       return;
     }
 
-    if (!hasMotionData) {
+    if (!hasMotionDataRef.current) {
       console.log('[GaitRecord] First motion data received:', { x: accel.x, y: accel.y, z: accel.z });
+      hasMotionDataRef.current = true;
       setHasMotionData(true);
       if (firstSampleTimeoutRef.current) {
         clearTimeout(firstSampleTimeoutRef.current);
@@ -257,7 +261,7 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
         }
       }
     }
-  }, [hasMotionData, playStepBeep]);
+  }, [playStepBeep]);
 
   // Comprehensive analysis function
   const runAnalysis = useCallback(() => {
@@ -455,6 +459,7 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
     peakIndicesRef.current = [];
     stepTimestampsRef.current = [];
     gaitStartedRef.current = null;
+    hasMotionDataRef.current = false;
     setHasMotionData(false);
     setStepCount(0);
     setRecordingTime(0);

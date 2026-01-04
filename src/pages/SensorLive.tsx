@@ -48,12 +48,18 @@ export default function SensorLive() {
   
   // Stats
   const [sampleCount, setSampleCount] = useState(0);
+  const hasReceivedDataRef = useRef(false);
   const [sampleRate, setSampleRate] = useState(0);
   const lastSampleTimeRef = useRef<number>(Date.now());
   const sampleCountRef = useRef<number>(0);
 
   const handleMotion = useCallback((event: DeviceMotionEvent) => {
     const now = Date.now();
+    
+    if (!hasReceivedDataRef.current) {
+      hasReceivedDataRef.current = true;
+      console.log('[SensorLive] First motion data received');
+    }
     
     // Accelerometer
     const accel = event.accelerationIncludingGravity;
@@ -108,6 +114,9 @@ export default function SensorLive() {
     setGyroHistory([]);
     setAccelReading(null);
     setGyroReading(null);
+    hasReceivedDataRef.current = false;
+    sampleCountRef.current = 0;
+    lastSampleTimeRef.current = Date.now();
 
     // iOS permission
     if (typeof (DeviceMotionEvent as any).requestPermission === 'function') {
