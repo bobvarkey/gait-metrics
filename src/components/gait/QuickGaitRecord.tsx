@@ -5,7 +5,7 @@ import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { Play, Square, Save, RotateCcw, Activity, AlertCircle, CheckCircle2, Footprints, Scale, RotateCw, Share2, Copy, Clock, BarChart3 } from 'lucide-react';
+import { Play, Square, Save, RotateCcw, Activity, AlertCircle, CheckCircle2, Footprints, Scale, RotateCw, Share2, Copy, Clock, BarChart3, TrendingUp, TrendingDown, Minus, AlertTriangle } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   GravityFilter,
@@ -925,7 +925,182 @@ BAND POWER
           </div>
         )}
 
-        {/* Metrics Tabs */}
+        {/* Analysis Summary Card */}
+        {analysisComplete && !isRecording && (
+          <Card className="border-primary/30 bg-primary/5">
+            <CardHeader className="pb-2">
+              <CardTitle className="text-sm flex items-center gap-2">
+                <BarChart3 className="h-4 w-4 text-primary" />
+                Analysis Summary
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {/* Key Findings */}
+              <div className="space-y-2">
+                <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Key Findings</h4>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                  {/* Cadence Assessment */}
+                  <div className={`p-2 rounded-lg flex items-start gap-2 ${
+                    liveMetrics.cadence >= 100 && liveMetrics.cadence <= 120 
+                      ? 'bg-green-50 dark:bg-green-950/30 border border-green-200 dark:border-green-800' 
+                      : liveMetrics.cadence >= 80 && liveMetrics.cadence < 100
+                      ? 'bg-yellow-50 dark:bg-yellow-950/30 border border-yellow-200 dark:border-yellow-800'
+                      : 'bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800'
+                  }`}>
+                    {liveMetrics.cadence >= 100 && liveMetrics.cadence <= 120 ? (
+                      <CheckCircle2 className="h-4 w-4 text-green-600 mt-0.5 shrink-0" />
+                    ) : liveMetrics.cadence >= 80 ? (
+                      <AlertTriangle className="h-4 w-4 text-yellow-600 mt-0.5 shrink-0" />
+                    ) : (
+                      <AlertCircle className="h-4 w-4 text-red-600 mt-0.5 shrink-0" />
+                    )}
+                    <div>
+                      <p className="text-xs font-medium">Cadence: {liveMetrics.cadence.toFixed(0)} steps/min</p>
+                      <p className="text-[10px] text-muted-foreground">
+                        {liveMetrics.cadence >= 100 && liveMetrics.cadence <= 120 
+                          ? 'Normal range (100-120 spm)' 
+                          : liveMetrics.cadence >= 80 
+                          ? 'Below optimal, consider intervention'
+                          : 'Significantly reduced cadence'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Symmetry Assessment */}
+                  <div className={`p-2 rounded-lg flex items-start gap-2 ${
+                    liveMetrics.walkingAsymmetry < 10 
+                      ? 'bg-green-50 dark:bg-green-950/30 border border-green-200 dark:border-green-800' 
+                      : liveMetrics.walkingAsymmetry < 20
+                      ? 'bg-yellow-50 dark:bg-yellow-950/30 border border-yellow-200 dark:border-yellow-800'
+                      : 'bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800'
+                  }`}>
+                    {liveMetrics.walkingAsymmetry < 10 ? (
+                      <CheckCircle2 className="h-4 w-4 text-green-600 mt-0.5 shrink-0" />
+                    ) : liveMetrics.walkingAsymmetry < 20 ? (
+                      <AlertTriangle className="h-4 w-4 text-yellow-600 mt-0.5 shrink-0" />
+                    ) : (
+                      <AlertCircle className="h-4 w-4 text-red-600 mt-0.5 shrink-0" />
+                    )}
+                    <div>
+                      <p className="text-xs font-medium">Symmetry: {liveMetrics.walkingAsymmetry.toFixed(1)}% asymmetry</p>
+                      <p className="text-[10px] text-muted-foreground">
+                        {liveMetrics.walkingAsymmetry < 10 
+                          ? 'Good bilateral symmetry' 
+                          : liveMetrics.walkingAsymmetry < 20 
+                          ? 'Mild asymmetry detected'
+                          : 'Significant asymmetry - evaluate gait pattern'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Stability Assessment */}
+                  <div className={`p-2 rounded-lg flex items-start gap-2 ${
+                    liveMetrics.stepRegularity > 0.6 
+                      ? 'bg-green-50 dark:bg-green-950/30 border border-green-200 dark:border-green-800' 
+                      : liveMetrics.stepRegularity > 0.3
+                      ? 'bg-yellow-50 dark:bg-yellow-950/30 border border-yellow-200 dark:border-yellow-800'
+                      : 'bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800'
+                  }`}>
+                    {liveMetrics.stepRegularity > 0.6 ? (
+                      <CheckCircle2 className="h-4 w-4 text-green-600 mt-0.5 shrink-0" />
+                    ) : liveMetrics.stepRegularity > 0.3 ? (
+                      <AlertTriangle className="h-4 w-4 text-yellow-600 mt-0.5 shrink-0" />
+                    ) : (
+                      <AlertCircle className="h-4 w-4 text-red-600 mt-0.5 shrink-0" />
+                    )}
+                    <div>
+                      <p className="text-xs font-medium">Regularity: {(liveMetrics.stepRegularity * 100).toFixed(0)}%</p>
+                      <p className="text-[10px] text-muted-foreground">
+                        {liveMetrics.stepRegularity > 0.6 
+                          ? 'Consistent step pattern' 
+                          : liveMetrics.stepRegularity > 0.3 
+                          ? 'Moderate variability in steps'
+                          : 'High step-to-step variability'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Speed Assessment */}
+                  <div className={`p-2 rounded-lg flex items-start gap-2 ${
+                    liveMetrics.speed >= 1.0 
+                      ? 'bg-green-50 dark:bg-green-950/30 border border-green-200 dark:border-green-800' 
+                      : liveMetrics.speed >= 0.6
+                      ? 'bg-yellow-50 dark:bg-yellow-950/30 border border-yellow-200 dark:border-yellow-800'
+                      : 'bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800'
+                  }`}>
+                    {liveMetrics.speed >= 1.0 ? (
+                      <TrendingUp className="h-4 w-4 text-green-600 mt-0.5 shrink-0" />
+                    ) : liveMetrics.speed >= 0.6 ? (
+                      <Minus className="h-4 w-4 text-yellow-600 mt-0.5 shrink-0" />
+                    ) : (
+                      <TrendingDown className="h-4 w-4 text-red-600 mt-0.5 shrink-0" />
+                    )}
+                    <div>
+                      <p className="text-xs font-medium">Speed: {liveMetrics.speed.toFixed(2)} m/s</p>
+                      <p className="text-[10px] text-muted-foreground">
+                        {liveMetrics.speed >= 1.0 
+                          ? 'Normal walking speed' 
+                          : liveMetrics.speed >= 0.6 
+                          ? 'Reduced walking speed'
+                          : 'Slow gait - fall risk indicator'}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Recommendations */}
+              <div className="space-y-2">
+                <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Recommendations</h4>
+                <div className="p-3 rounded-lg bg-muted/50 space-y-1.5">
+                  {liveMetrics.speed < 0.6 && (
+                    <p className="text-xs flex items-start gap-2">
+                      <span className="text-primary">•</span>
+                      Consider balance and strength training to improve walking speed
+                    </p>
+                  )}
+                  {liveMetrics.walkingAsymmetry >= 15 && (
+                    <p className="text-xs flex items-start gap-2">
+                      <span className="text-primary">•</span>
+                      Evaluate for underlying musculoskeletal or neurological causes of asymmetry
+                    </p>
+                  )}
+                  {liveMetrics.stepRegularity < 0.4 && (
+                    <p className="text-xs flex items-start gap-2">
+                      <span className="text-primary">•</span>
+                      Rhythmic auditory cueing may help improve step regularity
+                    </p>
+                  )}
+                  {liveMetrics.cadence < 90 && (
+                    <p className="text-xs flex items-start gap-2">
+                      <span className="text-primary">•</span>
+                      Metronome-paced walking exercises may help increase cadence
+                    </p>
+                  )}
+                  {liveMetrics.mediolateralSwayIndex > 0.3 && (
+                    <p className="text-xs flex items-start gap-2">
+                      <span className="text-primary">•</span>
+                      Elevated lateral sway detected - assess balance and consider assistive devices
+                    </p>
+                  )}
+                  {liveMetrics.speed >= 1.0 && liveMetrics.walkingAsymmetry < 10 && liveMetrics.stepRegularity > 0.6 && (
+                    <p className="text-xs flex items-start gap-2 text-green-700 dark:text-green-400">
+                      <CheckCircle2 className="h-3 w-3 mt-0.5 shrink-0" />
+                      Gait parameters within normal limits. Continue current activity level.
+                    </p>
+                  )}
+                  {stepCount < 20 && (
+                    <p className="text-xs flex items-start gap-2 text-muted-foreground">
+                      <AlertTriangle className="h-3 w-3 mt-0.5 shrink-0" />
+                      Limited data collected. Longer recording recommended for more accurate analysis.
+                    </p>
+                  )}
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
         <Tabs value={metricsTab} onValueChange={setMetricsTab} className="w-full">
           <TabsList className="grid w-full grid-cols-4 h-8">
             <TabsTrigger value="basic" className="text-xs gap-1">
