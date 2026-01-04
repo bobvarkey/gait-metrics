@@ -14,7 +14,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Activity, BarChart3, Clock, Archive, Footprints, TrendingUp, FileText, ArrowUpDown } from 'lucide-react';
+import { Activity, BarChart3, Clock, Archive, Footprints, TrendingUp, FileText, ArrowUpDown, Smartphone } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
   currentPatient,
@@ -179,23 +180,46 @@ const Index = () => {
               </Card>
             )}
 
-            {/* Generate Report Button */}
-            <Card>
-              <CardContent className="pt-6">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h3 className="font-medium">Generate Comprehensive Report</h3>
-                    <p className="text-sm text-muted-foreground">
-                      Create a PDF with all gait sessions, balance tests, and stair metrics
-                    </p>
+            {/* Quick Actions */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* Generate Report */}
+              <Card>
+                <CardContent className="pt-6">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h3 className="font-medium">Generate Comprehensive Report</h3>
+                      <p className="text-sm text-muted-foreground">
+                        Create a PDF with all gait sessions, balance tests, and stair metrics
+                      </p>
+                    </div>
+                    <Button onClick={generateReport} className="gap-2">
+                      <FileText className="h-4 w-4" />
+                      Generate PDF
+                    </Button>
                   </div>
-                  <Button onClick={generateReport} className="gap-2">
-                    <FileText className="h-4 w-4" />
-                    Generate PDF Report
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
+                </CardContent>
+              </Card>
+
+              {/* Sensor Live Link */}
+              <Card>
+                <CardContent className="pt-6">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h3 className="font-medium">Live Sensor Monitor</h3>
+                      <p className="text-sm text-muted-foreground">
+                        Full-screen accelerometer & gyroscope visualization
+                      </p>
+                    </div>
+                    <Button asChild variant="outline" className="gap-2">
+                      <Link to="/sensor-live">
+                        <Smartphone className="h-4 w-4" />
+                        Open
+                      </Link>
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
+            </div>
 
             {/* Free-Living Data Management */}
             <Card>
