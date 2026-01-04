@@ -5,7 +5,7 @@ import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { Play, Square, Save, RotateCcw, Activity, AlertCircle, CheckCircle2, Footprints, Scale, RotateCw, Share2, Copy, Clock, BarChart3, TrendingUp, TrendingDown, Minus, AlertTriangle, ExternalLink, Target, ChevronDown, Volume2, Plus, Trash2, ArrowUp, ArrowDown, FileText } from 'lucide-react';
+import { Play, Square, Save, RotateCcw, Activity, AlertCircle, CheckCircle2, Footprints, Scale, RotateCw, Share2, Copy, Clock, BarChart3, TrendingUp, TrendingDown, Minus, AlertTriangle, ExternalLink, Target, ChevronDown, Volume2, Plus, Trash2, ArrowUp, ArrowDown, FileText, Smartphone } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
@@ -19,7 +19,6 @@ import {
   GravityFilter,
   AccelerometerReading,
   GravityCorrectedReading,
-  detectPeaks,
   calculateStepVariability,
   computeMagnitudeSpectrum,
   computeBandPower,
@@ -29,10 +28,9 @@ import {
 import { GaitSession, GaitSessionMetrics, BandPowerPoint } from '@/types/gaitSession';
 import { useGaitSessions } from '@/hooks/useGaitSessions';
 import { SensorTest } from './SensorTest';
+import { useNativeStepCounter, MotionBasedStepDetector, StepEvent } from '@/hooks/useNativeStepCounter';
 
 const SAMPLE_RATE = 60;
-const PEAK_THRESHOLD = 0.8;
-const MIN_PEAK_DISTANCE = 15;
 
 interface QuickGaitRecordProps {
   onSessionSaved?: (sessionId: string) => void;
@@ -124,6 +122,14 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
   
   // Stair detection results
   const [stairMetrics, setStairMetrics] = useState<StairClimbMetrics | null>(null);
+  
+  // Native step counter hook
+  const nativeStepCounter = useNativeStepCounter();
+  const [useNativeCounter, setUseNativeCounter] = useState(true);
+  const [stepSource, setStepSource] = useState<'native' | 'motion' | 'none'>('none');
+  
+  // Motion-based step detector fallback
+  const motionStepDetectorRef = useRef<MotionBasedStepDetector | null>(null);
   
   const audioContextRef = useRef<AudioContext | null>(null);
   
@@ -415,32 +421,12 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
     rawReadingsRef.current.push(reading);
     correctedReadingsRef.current.push(corrected);
 
-    // Detect steps
-    if (correctedReadingsRef.current.length > 20) {
-      const magnitudes = correctedReadingsRef.current.slice(-50).map(r => r.magnitude);
-      const peaks = detectPeaks(magnitudes, PEAK_THRESHOLD, MIN_PEAK_DISTANCE);
-      if (peaks.length > 0 && peaks[peaks.length - 1] > magnitudes.length - 5) {
-        setStepCount(c => c + 1);
-        peakIndicesRef.current.push(correctedReadingsRef.current.length - 1);
-        stepTimestampsRef.current.push(timestamp);
-        
-        // Haptic feedback on step detection
-        if (navigator.vibrate) {
-          navigator.vibrate(20);
-        }
-        
-        // Audio feedback (beep) for iOS and other devices
-        playStepBeep();
-        
-        // Visual pulse animation
-        setStepPulse(true);
-        setTimeout(() => setStepPulse(false), 150);
-        
-        // Track gait initiation
-        if (gaitStartedRef.current === null && peakIndicesRef.current.length === 1) {
-          gaitStartedRef.current = timestamp - startTimeRef.current;
-        }
-      }
+    // Use motion-based step detection as fallback when native counter unavailable
+    // Only process if we're not using native counter
+    if (stepSource === 'motion' && motionStepDetectorRef.current) {
+      // Use vertical acceleration (z-axis typically when phone is in pocket)
+      const verticalAccel = corrected.z;
+      motionStepDetectorRef.current.processReading(verticalAccel, timestamp);
     }
   }, [playStepBeep]);
 
@@ -651,7 +637,31 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
     }, 1000);
   };
 
-  const actualStartRecording = () => {
+  // Step event handler for motion-based detector
+  const handleStepEvent = useCallback((event: StepEvent) => {
+    setStepCount(c => c + 1);
+    peakIndicesRef.current.push(correctedReadingsRef.current.length - 1);
+    stepTimestampsRef.current.push(event.timestamp);
+    
+    // Haptic feedback on step detection
+    if (navigator.vibrate) {
+      navigator.vibrate(20);
+    }
+    
+    // Audio feedback
+    playStepBeep();
+    
+    // Visual pulse animation
+    setStepPulse(true);
+    setTimeout(() => setStepPulse(false), 150);
+    
+    // Track gait initiation
+    if (gaitStartedRef.current === null && peakIndicesRef.current.length === 1) {
+      gaitStartedRef.current = event.timestamp - startTimeRef.current;
+    }
+  }, [playStepBeep]);
+
+  const actualStartRecording = async () => {
     // Reset all state
     console.log('[GaitRecord] Resetting state and starting...');
     gravityFilterRef.current = new GravityFilter(0.95);
@@ -682,6 +692,27 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
     targetReachedRef.current = false; // Reset target reached flag
     lastAnnouncedMilestoneRef.current = 0; // Reset voice milestones
     setStairMetrics(null); // Reset stair metrics
+
+    // Initialize step counting
+    nativeStepCounter.resetCount();
+    
+    // Try native step counter first if enabled
+    if (useNativeCounter && nativeStepCounter.isSupported) {
+      console.log('[GaitRecord] Starting native step counter...');
+      const started = await nativeStepCounter.startCounting();
+      if (started) {
+        setStepSource('native');
+        toast.success('Using native step counter for accurate counting');
+      } else {
+        console.log('[GaitRecord] Native counter failed, falling back to motion detection');
+        setStepSource('motion');
+        motionStepDetectorRef.current = new MotionBasedStepDetector(handleStepEvent);
+      }
+    } else {
+      console.log('[GaitRecord] Using motion-based step detection');
+      setStepSource('motion');
+      motionStepDetectorRef.current = new MotionBasedStepDetector(handleStepEvent);
+    }
 
     startTimeRef.current = Date.now();
     setIsRecording(true);
@@ -729,6 +760,14 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
   const stopRecording = () => {
     setIsRecording(false);
     window.removeEventListener('devicemotion', handleMotionEvent);
+
+    // Stop native step counter and get final count
+    if (stepSource === 'native') {
+      nativeStepCounter.stopCounting();
+      console.log('[GaitRecord] Final native step count:', nativeStepCounter.stepCount);
+    } else if (motionStepDetectorRef.current) {
+      console.log('[GaitRecord] Final motion step count:', motionStepDetectorRef.current.getStepCount());
+    }
 
     if (firstSampleTimeoutRef.current) {
       clearTimeout(firstSampleTimeoutRef.current);
@@ -858,7 +897,19 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
     targetReachedRef.current = false;
     lastAnnouncedMilestoneRef.current = 0;
     setStairMetrics(null);
+    setStepSource('none');
+    nativeStepCounter.resetCount();
+    if (motionStepDetectorRef.current) {
+      motionStepDetectorRef.current.reset();
+    }
   };
+
+  // Sync native step counter with UI
+  useEffect(() => {
+    if (isRecording && stepSource === 'native') {
+      setStepCount(nativeStepCounter.stepCount);
+    }
+  }, [isRecording, stepSource, nativeStepCounter.stepCount]);
 
   // Effect to play sound, notify, and announce voice milestones when target distance progress
   useEffect(() => {
@@ -1434,12 +1485,26 @@ STAIR CLIMBING
             >
               {audioEnabled ? '🔊' : '🔇'}
             </Button>
-            <Badge 
-              variant="secondary" 
-              className={`text-sm font-mono transition-all duration-150 ${stepPulse ? 'scale-110 bg-primary text-primary-foreground' : ''}`}
-            >
-              {stepCount} steps
-            </Badge>
+            <div className="flex items-center gap-1">
+              <Badge 
+                variant="secondary" 
+                className={`text-sm font-mono transition-all duration-150 ${stepPulse ? 'scale-110 bg-primary text-primary-foreground' : ''}`}
+              >
+                {stepCount} steps
+              </Badge>
+              {stepSource !== 'none' && (
+                <Badge 
+                  variant="outline" 
+                  className={`text-[10px] px-1.5 ${stepSource === 'native' ? 'border-green-500 text-green-600' : 'border-amber-500 text-amber-600'}`}
+                >
+                  {stepSource === 'native' ? (
+                    <><Smartphone className="h-2.5 w-2.5 mr-0.5" />Native</>
+                  ) : (
+                    'Motion'
+                  )}
+                </Badge>
+              )}
+            </div>
             <div className="text-xl font-mono font-bold flex items-center gap-1">
               <Clock className="h-4 w-4 text-muted-foreground" />
               {formatTime(recordingTime)}
