@@ -9,6 +9,7 @@ import { QuickGaitRecord } from '@/components/gait/QuickGaitRecord';
 import { SessionPicker } from '@/components/gait/SessionPicker';
 import { GaitMetricsPanel } from '@/components/gait/GaitMetricsPanel';
 import { BandPowerTrendCard } from '@/components/gait/BandPowerTrendCard';
+import { GaitStrip } from '@/components/gait/GaitStrip';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -107,6 +108,11 @@ const Index = () => {
                 selectedSessionId={selectedSession?.id}
               />
             </div>
+
+            {/* Composite Gait Strip - Clinical Visualization */}
+            {selectedSession && selectedSession.correctedReadings?.length > 0 && (
+              <GaitStrip session={selectedSession} />
+            )}
 
             {/* Comprehensive Metrics Panel */}
             <GaitMetricsPanel session={selectedSession} />
