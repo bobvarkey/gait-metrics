@@ -13,6 +13,7 @@ import {
   BarChart3,
   Video,
   Radio,
+  Scale,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
@@ -34,6 +35,7 @@ const mainNavItems = [
   { title: 'Assessments', url: '/assessments', icon: Activity },
   { title: '6-Min Walk Test', url: '/assessments/6mwt', icon: Footprints },
   { title: 'Tremor Assessment', url: '/assessments/tremor', icon: Waves },
+  { title: 'Balance Test', url: '/balance-test', icon: Scale },
   { title: 'Compare', url: '/assessments/compare', icon: GitCompare },
   { title: 'Clinical Report', url: '/clinical-report', icon: ClipboardList },
   { title: 'Free-Living', url: '/free-living', icon: BarChart3 },

@@ -13,7 +13,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Activity, BarChart3, Clock, Archive, Footprints, TrendingUp } from 'lucide-react';
+import { Activity, BarChart3, Clock, Archive, Footprints, TrendingUp, FileText, ArrowUpDown } from 'lucide-react';
+import { toast } from 'sonner';
 import {
   currentPatient,
   latestGaitReport,
@@ -23,12 +24,17 @@ import {
 } from '@/data/mockGaitData';
 import { GaitSession } from '@/types/gaitSession';
 import { useGaitSessions, useFreeLivingData } from '@/hooks/useGaitSessions';
+import { useLocalStorage } from '@/hooks/useLocalStorage';
+import { generateComprehensiveReport } from '@/utils/comprehensiveReport';
+import { analyzeStairClimbing, StairClimbMetrics } from '@/utils/stairDetection';
 
 const Index = () => {
   const [selectedSession, setSelectedSession] = useState<GaitSession | null>(null);
   const { sessions, getActiveSessions } = useGaitSessions();
   const { data: freeLivingData, archiveStudy, startNewStudy, getActiveStudies } = useFreeLivingData();
   const [activeTab, setActiveTab] = useState('record');
+  const [balanceResults] = useLocalStorage<any[]>('gaitmetrics_balance_tests', []);
+  const [stairMetrics, setStairMetrics] = useState<StairClimbMetrics | null>(null);
 
   const activeSessions = getActiveSessions();
   const activeStudies = getActiveStudies();
@@ -37,7 +43,29 @@ const Index = () => {
     const newSession = sessions.find(s => s.id === sessionId);
     if (newSession) {
       setSelectedSession(newSession);
+      // Analyze for stair climbing
+      if (newSession.correctedReadings.length > 100) {
+        const stairAnalysis = analyzeStairClimbing(newSession.correctedReadings, 60);
+        if (stairAnalysis.hasStairClimbing) {
+          setStairMetrics(stairAnalysis.metrics);
+          toast.success(`Stair climbing detected: ${stairAnalysis.summary}`);
+        }
+      }
     }
+  };
+
+  const generateReport = () => {
+    const latestBalance = balanceResults.length > 0 ? balanceResults[0] : undefined;
+    
+    generateComprehensiveReport({
+      patient: currentPatient,
+      sessions: activeSessions,
+      balanceTest: latestBalance,
+      stairMetrics: stairMetrics || undefined,
+      generatedAt: new Date(),
+    });
+    
+    toast.success('Comprehensive report generated!');
   };
 
   return (
@@ -110,6 +138,58 @@ const Index = () => {
                 />
               </div>
             )}
+
+            {/* Stair Climbing Detection Results */}
+            {stairMetrics && (stairMetrics.ascentEvents.length > 0 || stairMetrics.descentEvents.length > 0) && (
+              <Card>
+                <CardHeader className="pb-3">
+                  <CardTitle className="text-base flex items-center gap-2">
+                    <ArrowUpDown className="h-4 w-4 text-primary" />
+                    Stair Climbing Detected
+                  </CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                    <div className="p-3 rounded-lg bg-muted/50">
+                      <div className="text-xs text-muted-foreground">Ascent Steps</div>
+                      <div className="text-xl font-bold">{stairMetrics.totalAscentSteps}</div>
+                    </div>
+                    <div className="p-3 rounded-lg bg-muted/50">
+                      <div className="text-xs text-muted-foreground">Ascent Speed</div>
+                      <div className="text-xl font-bold">{stairMetrics.ascentSpeed.toFixed(2)}</div>
+                      <div className="text-xs text-muted-foreground">steps/s</div>
+                    </div>
+                    <div className="p-3 rounded-lg bg-muted/50">
+                      <div className="text-xs text-muted-foreground">Descent Steps</div>
+                      <div className="text-xl font-bold">{stairMetrics.totalDescentSteps}</div>
+                    </div>
+                    <div className="p-3 rounded-lg bg-muted/50">
+                      <div className="text-xs text-muted-foreground">Descent Speed</div>
+                      <div className="text-xl font-bold">{stairMetrics.descentSpeed.toFixed(2)}</div>
+                      <div className="text-xs text-muted-foreground">steps/s</div>
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+
+            {/* Generate Report Button */}
+            <Card>
+              <CardContent className="pt-6">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="font-medium">Generate Comprehensive Report</h3>
+                    <p className="text-sm text-muted-foreground">
+                      Create a PDF with all gait sessions, balance tests, and stair metrics
+                    </p>
+                  </div>
+                  <Button onClick={generateReport} className="gap-2">
+                    <FileText className="h-4 w-4" />
+                    Generate PDF Report
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
 
             {/* Free-Living Data Management */}
             <Card>
