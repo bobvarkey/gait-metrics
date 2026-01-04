@@ -5,7 +5,8 @@ import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { Play, Square, Save, RotateCcw, Activity, AlertCircle, CheckCircle2, Footprints, Scale, RotateCw, Share2, Copy, Clock, BarChart3, TrendingUp, TrendingDown, Minus, AlertTriangle } from 'lucide-react';
+import { Play, Square, Save, RotateCcw, Activity, AlertCircle, CheckCircle2, Footprints, Scale, RotateCw, Share2, Copy, Clock, BarChart3, TrendingUp, TrendingDown, Minus, AlertTriangle, ExternalLink } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
   GravityFilter,
@@ -816,8 +817,14 @@ BAND POWER
             Reset
           </Button>
           
-          {/* Sensor Test */}
+          {/* Sensor Test & Live Monitor */}
           <SensorTest />
+          <Button asChild size="sm" variant="outline" className="gap-2">
+            <Link to="/sensor-live">
+              <ExternalLink className="h-4 w-4" />
+              Live Monitor
+            </Link>
+          </Button>
           
           {/* Analyse Now Button */}
           <Button 
