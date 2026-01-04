@@ -190,55 +190,74 @@ export function GaitMetricsPanel({ session, liveMetrics }: GaitMetricsPanelProps
             </div>
           </TabsContent>
 
-          {/* Stability */}
+          {/* Stability & Balance Proxies */}
           <TabsContent value="stability" className="mt-4">
-            <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-              <MetricDisplay
-                label="Vertical RMS"
-                value={metrics.verticalRMS}
-                unit="m/s²"
-                normalRange={{ min: 0.1, max: 0.5 }}
-                higherIsBetter={false}
-                precision={2}
-              />
-              <MetricDisplay
-                label="Anteroposterior RMS"
-                value={metrics.anteroposteriorRMS}
-                unit="m/s²"
-                normalRange={{ min: 0.1, max: 0.4 }}
-                higherIsBetter={false}
-                precision={2}
-              />
-              <MetricDisplay
-                label="Mediolateral RMS"
-                value={metrics.mediolateralRMS}
-                unit="m/s²"
-                normalRange={{ min: 0.05, max: 0.25 }}
-                higherIsBetter={false}
-                precision={2}
-                fallRiskMarker
-              />
-              <MetricDisplay
-                label="Harmonic Ratio"
-                value={metrics.harmonicRatio}
-                unit=""
-                normalRange={{ min: 1.5, max: 3.0 }}
-                precision={2}
-              />
-              <MetricDisplay
-                label="Step Regularity"
-                value={metrics.stepRegularity}
-                unit=""
-                normalRange={{ min: 0.6, max: 1.0 }}
-                precision={2}
-              />
-              <MetricDisplay
-                label="Stride Regularity"
-                value={metrics.strideRegularity}
-                unit=""
-                normalRange={{ min: 0.7, max: 1.0 }}
-                precision={2}
-              />
+            <div className="space-y-4">
+              <div>
+                <h4 className="text-sm font-medium mb-2">Trunk Acceleration (While Walking)</h4>
+                <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+                  <MetricDisplay
+                    label="Vertical Trunk RMS"
+                    value={metrics.verticalRMS}
+                    unit="m/s²"
+                    normalRange={{ min: 0.1, max: 0.5 }}
+                    higherIsBetter={false}
+                    precision={2}
+                  />
+                  <MetricDisplay
+                    label="Mediolateral Sway Index"
+                    value={metrics.mediolateralSwayIndex}
+                    unit=""
+                    normalRange={{ min: 0, max: 0.3 }}
+                    higherIsBetter={false}
+                    precision={2}
+                    fallRiskMarker
+                  />
+                  <MetricDisplay
+                    label="Gait Smoothness (HR)"
+                    value={metrics.harmonicRatio}
+                    unit=""
+                    normalRange={{ min: 1.5, max: 3.0 }}
+                    precision={2}
+                  />
+                </div>
+              </div>
+              <div>
+                <h4 className="text-sm font-medium mb-2">Additional Stability Metrics</h4>
+                <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+                  <MetricDisplay
+                    label="Anteroposterior RMS"
+                    value={metrics.anteroposteriorRMS}
+                    unit="m/s²"
+                    normalRange={{ min: 0.1, max: 0.4 }}
+                    higherIsBetter={false}
+                    precision={2}
+                  />
+                  <MetricDisplay
+                    label="Mediolateral RMS"
+                    value={metrics.mediolateralRMS}
+                    unit="m/s²"
+                    normalRange={{ min: 0.05, max: 0.25 }}
+                    higherIsBetter={false}
+                    precision={2}
+                    fallRiskMarker
+                  />
+                  <MetricDisplay
+                    label="Step Regularity"
+                    value={metrics.stepRegularity}
+                    unit=""
+                    normalRange={{ min: 0.6, max: 1.0 }}
+                    precision={2}
+                  />
+                  <MetricDisplay
+                    label="Stride Regularity"
+                    value={metrics.strideRegularity}
+                    unit=""
+                    normalRange={{ min: 0.7, max: 1.0 }}
+                    precision={2}
+                  />
+                </div>
+              </div>
             </div>
           </TabsContent>
 
@@ -279,11 +298,19 @@ export function GaitMetricsPanel({ session, liveMetrics }: GaitMetricsPanelProps
             </div>
           </TabsContent>
 
-          {/* Symmetry */}
+          {/* Symmetry & Coordination */}
           <TabsContent value="symmetry" className="mt-4">
-            <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               <MetricDisplay
-                label="L-R Timing Asymmetry"
+                label="Walking Asymmetry"
+                value={metrics.walkingAsymmetry}
+                unit="%"
+                normalRange={{ min: 0, max: 5 }}
+                higherIsBetter={false}
+                precision={1}
+              />
+              <MetricDisplay
+                label="L-R Timing Difference"
                 value={metrics.leftRightTimingAsymmetry}
                 unit="%"
                 normalRange={{ min: 0, max: 5 }}
@@ -399,12 +426,12 @@ export function GaitMetricsPanel({ session, liveMetrics }: GaitMetricsPanelProps
                 <h4 className="text-sm font-medium mb-2">Transitions</h4>
                 <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
                   <MetricDisplay
-                    label="Gait Initiation Time"
-                    value={metrics.gaitInitiationTime}
-                    unit="s"
-                    normalRange={{ min: 0.2, max: 1.0 }}
+                    label="Gait Initiation Delay"
+                    value={metrics.gaitInitiationTime !== undefined ? metrics.gaitInitiationTime * 1000 : undefined}
+                    unit="ms"
+                    normalRange={{ min: 200, max: 1000 }}
                     higherIsBetter={false}
-                    precision={2}
+                    precision={0}
                   />
                   <MetricDisplay
                     label="Start Hesitation"
