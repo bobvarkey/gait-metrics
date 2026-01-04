@@ -751,9 +751,17 @@ BAND POWER
                   </Button>
                 </div>
                 
-                <p className="text-xs text-muted-foreground text-center">
-                  Copy and share via messaging app or email for remote viewing
-                </p>
+                <div className="p-3 rounded-lg bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800">
+                  <p className="text-xs text-blue-700 dark:text-blue-300 mb-2">
+                    <strong>Remote Viewing:</strong> Share JSON with another device
+                  </p>
+                  <ol className="text-xs text-blue-600 dark:text-blue-400 space-y-1 list-decimal list-inside">
+                    <li>Copy JSON above</li>
+                    <li>Send via messaging app or email</li>
+                    <li>Open <code className="bg-blue-100 dark:bg-blue-900 px-1 rounded">/viewer</code> on viewing device</li>
+                    <li>Paste JSON to see dashboard</li>
+                  </ol>
+                </div>
               </div>
             </DialogContent>
           </Dialog>

@@ -14,6 +14,7 @@ import {
   Video,
   Radio,
   Scale,
+  Eye,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
@@ -41,6 +42,7 @@ const mainNavItems = [
   { title: 'Free-Living', url: '/free-living', icon: BarChart3 },
   { title: 'OpenCap Video', url: '/opencap', icon: Video },
   { title: 'Gait Recording', url: '/gait-recording', icon: Radio },
+  { title: 'Metrics Viewer', url: '/viewer', icon: Eye },
   { title: 'Reports', url: '/reports', icon: FileText },
 ];
 
