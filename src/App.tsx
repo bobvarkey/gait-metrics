@@ -15,6 +15,7 @@ import FreeLivingDashboard from "./pages/FreeLivingDashboard";
 import OpenCapAnalysis from "./pages/OpenCapAnalysis";
 import GaitRecording from "./pages/GaitRecording";
 import BalanceTest from "./pages/BalanceTest";
+import MetricsViewer from "./pages/MetricsViewer";
 import NotFound from "./pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -37,6 +38,7 @@ const App = () => (
           <Route path="/opencap" element={<OpenCapAnalysis />} />
           <Route path="/gait-recording" element={<GaitRecording />} />
           <Route path="/balance-test" element={<BalanceTest />} />
+          <Route path="/viewer" element={<MetricsViewer />} />
           <Route path="/reports" element={<Reports />} />
           {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
           <Route path="*" element={<NotFound />} />
