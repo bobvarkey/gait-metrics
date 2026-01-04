@@ -5,11 +5,14 @@ import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { Play, Square, Save, RotateCcw, Activity, AlertCircle, CheckCircle2, Footprints, Scale, RotateCw, Share2, Copy, Clock, BarChart3, TrendingUp, TrendingDown, Minus, AlertTriangle, ExternalLink, Target, ChevronDown } from 'lucide-react';
+import { Play, Square, Save, RotateCcw, Activity, AlertCircle, CheckCircle2, Footprints, Scale, RotateCw, Share2, Copy, Clock, BarChart3, TrendingUp, TrendingDown, Minus, AlertTriangle, ExternalLink, Target, ChevronDown, Volume2, Plus, Trash2, ArrowUp, ArrowDown, FileText } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import { useLocalStorage } from '@/hooks/useLocalStorage';
+import { analyzeStairClimbing, StairClimbMetrics } from '@/utils/stairDetection';
+import { generateComprehensiveReport } from '@/utils/comprehensiveReport';
 import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
@@ -104,7 +107,23 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
   const [targetDistanceEnabled, setTargetDistanceEnabled] = useState(false);
   const [targetDistance, setTargetDistance] = useState(10); // meters
   const [targetSettingsOpen, setTargetSettingsOpen] = useState(false);
-  const TARGET_PRESETS = [5, 10, 20, 50, 100];
+  const DEFAULT_PRESETS = [5, 10, 20, 50, 100];
+  
+  // Custom presets stored in localStorage
+  interface CustomPreset {
+    name: string;
+    distance: number;
+  }
+  const [customPresets, setCustomPresets] = useLocalStorage<CustomPreset[]>('gaitmetrics_distance_presets', []);
+  const [newPresetName, setNewPresetName] = useState('');
+  const [showAddPreset, setShowAddPreset] = useState(false);
+  
+  // Voice guidance for distance milestones
+  const [voiceGuidanceEnabled, setVoiceGuidanceEnabled] = useState(false);
+  const lastAnnouncedMilestoneRef = useRef(0);
+  
+  // Stair detection results
+  const [stairMetrics, setStairMetrics] = useState<StairClimbMetrics | null>(null);
   
   const audioContextRef = useRef<AudioContext | null>(null);
   
@@ -204,6 +223,84 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
       console.log('[GaitRecord] Target reached sound failed:', e);
     }
   }, [audioEnabled]);
+
+  // Voice announcement using Web Speech API
+  const announceMessage = useCallback((message: string) => {
+    if (!voiceGuidanceEnabled || !('speechSynthesis' in window)) return;
+    
+    try {
+      // Cancel any ongoing speech
+      window.speechSynthesis.cancel();
+      
+      const utterance = new SpeechSynthesisUtterance(message);
+      utterance.rate = 1.1;
+      utterance.pitch = 1.0;
+      utterance.volume = 0.8;
+      
+      window.speechSynthesis.speak(utterance);
+    } catch (e) {
+      console.log('[GaitRecord] Voice announcement failed:', e);
+    }
+  }, [voiceGuidanceEnabled]);
+
+  // Check and announce distance milestones
+  const checkDistanceMilestones = useCallback((currentDistance: number) => {
+    if (!targetDistanceEnabled || !voiceGuidanceEnabled || targetDistance <= 0) return;
+    
+    const percentage = (currentDistance / targetDistance) * 100;
+    const milestones = [25, 50, 75, 90];
+    
+    for (const milestone of milestones) {
+      if (percentage >= milestone && lastAnnouncedMilestoneRef.current < milestone) {
+        lastAnnouncedMilestoneRef.current = milestone;
+        
+        if (milestone === 25) {
+          announceMessage("Quarter way there");
+        } else if (milestone === 50) {
+          announceMessage("Halfway there. Keep going!");
+        } else if (milestone === 75) {
+          announceMessage("Three quarters complete");
+        } else if (milestone === 90) {
+          announceMessage("Almost there! Just a little more.");
+        }
+        break;
+      }
+    }
+    
+    // Also announce at target reached
+    if (percentage >= 100 && lastAnnouncedMilestoneRef.current < 100) {
+      lastAnnouncedMilestoneRef.current = 100;
+      announceMessage(`Target of ${targetDistance} meters reached! Well done!`);
+    }
+  }, [targetDistanceEnabled, voiceGuidanceEnabled, targetDistance, announceMessage]);
+
+  // Custom preset management
+  const addCustomPreset = () => {
+    if (!newPresetName.trim()) {
+      toast.error('Please enter a name for the preset');
+      return;
+    }
+    
+    const preset: CustomPreset = {
+      name: newPresetName.trim(),
+      distance: targetDistance,
+    };
+    
+    setCustomPresets(prev => [...prev, preset]);
+    setNewPresetName('');
+    setShowAddPreset(false);
+    toast.success(`Preset "${preset.name}" saved!`);
+  };
+
+  const deleteCustomPreset = (index: number) => {
+    setCustomPresets(prev => prev.filter((_, i) => i !== index));
+    toast.success('Preset deleted');
+  };
+
+  const selectCustomPreset = (preset: CustomPreset) => {
+    setTargetDistance(preset.distance);
+    toast.info(`Selected: ${preset.name} (${preset.distance}m)`);
+  };
   
   const [liveMetrics, setLiveMetrics] = useState<LiveMetricsState>({
     cadence: 0,
@@ -583,6 +680,8 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
     setAnalysisComplete(false);
     setTargetSettingsOpen(false); // Close settings when recording starts
     targetReachedRef.current = false; // Reset target reached flag
+    lastAnnouncedMilestoneRef.current = 0; // Reset voice milestones
+    setStairMetrics(null); // Reset stair metrics
 
     startTimeRef.current = Date.now();
     setIsRecording(true);
@@ -647,6 +746,16 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
       // Auto-analysis when recording stops
       setIsAnalysing(true);
       runAnalysis();
+      
+      // Run stair detection
+      const stairAnalysis = analyzeStairClimbing(correctedReadingsRef.current, SAMPLE_RATE);
+      if (stairAnalysis.hasStairClimbing) {
+        setStairMetrics(stairAnalysis.metrics);
+        toast.info(`Stair climbing detected: ${stairAnalysis.summary}`);
+      } else {
+        setStairMetrics(null);
+      }
+      
       setIsAnalysing(false);
       setAnalysisComplete(true);
       
@@ -747,13 +856,19 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
     setTremorBandPower(0);
     setAnalysisComplete(false);
     targetReachedRef.current = false;
+    lastAnnouncedMilestoneRef.current = 0;
+    setStairMetrics(null);
   };
 
-  // Effect to play sound and notify when target distance is reached
+  // Effect to play sound, notify, and announce voice milestones when target distance progress
   useEffect(() => {
+    if (!isRecording || !targetDistanceEnabled) return;
+    
+    // Check voice milestones
+    checkDistanceMilestones(liveMetrics.walkDistance);
+    
+    // Check target reached
     if (
-      isRecording && 
-      targetDistanceEnabled && 
       liveMetrics.walkDistance >= targetDistance && 
       !targetReachedRef.current
     ) {
@@ -769,7 +884,7 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
         description: `You can continue walking or stop the recording.`
       });
     }
-  }, [isRecording, targetDistanceEnabled, liveMetrics.walkDistance, targetDistance, playTargetReachedSound]);
+  }, [isRecording, targetDistanceEnabled, liveMetrics.walkDistance, targetDistance, playTargetReachedSound, checkDistanceMilestones]);
 
   const formatTime = (s: number) => {
     const mins = Math.floor(s / 60);
@@ -822,7 +937,13 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
         bandPower: {
           gait: gaitBandPower.toFixed(4),
           tremor: tremorBandPower.toFixed(4),
-        }
+        },
+        stairClimbing: stairMetrics ? {
+          ascentSteps: stairMetrics.totalAscentSteps,
+          ascentSpeed: stairMetrics.ascentSpeed.toFixed(2),
+          descentSteps: stairMetrics.totalDescentSteps,
+          descentSpeed: stairMetrics.descentSpeed.toFixed(2),
+        } : null,
       }
     };
     return report;
@@ -868,6 +989,11 @@ TURNING
 BAND POWER
 • Gait (0.5-3 Hz): ${report.metrics.bandPower.gait}
 • Tremor (3-8 Hz): ${report.metrics.bandPower.tremor}
+${report.metrics.stairClimbing ? `
+STAIR CLIMBING
+• Ascent: ${report.metrics.stairClimbing.ascentSteps} steps (${report.metrics.stairClimbing.ascentSpeed} steps/s)
+• Descent: ${report.metrics.stairClimbing.descentSteps} steps (${report.metrics.stairClimbing.descentSpeed} steps/s)
+` : ''}
 `.trim();
     
     try {
@@ -993,19 +1119,102 @@ BAND POWER
                     <span className="text-sm text-muted-foreground">meters</span>
                   </div>
                   
-                  <div className="flex flex-wrap gap-2">
-                    {TARGET_PRESETS.map((preset) => (
-                      <Button
-                        key={preset}
-                        variant={targetDistance === preset ? "default" : "outline"}
-                        size="sm"
-                        onClick={() => setTargetDistance(preset)}
-                        className="h-7 px-2 text-xs"
-                      >
-                        {preset}m
-                      </Button>
-                    ))}
+                  {/* Default presets */}
+                  <div className="space-y-1">
+                    <Label className="text-xs text-muted-foreground">Quick Select:</Label>
+                    <div className="flex flex-wrap gap-2">
+                      {DEFAULT_PRESETS.map((preset) => (
+                        <Button
+                          key={preset}
+                          variant={targetDistance === preset ? "default" : "outline"}
+                          size="sm"
+                          onClick={() => setTargetDistance(preset)}
+                          className="h-7 px-2 text-xs"
+                        >
+                          {preset}m
+                        </Button>
+                      ))}
+                    </div>
                   </div>
+                  
+                  {/* Custom presets */}
+                  {customPresets.length > 0 && (
+                    <div className="space-y-1">
+                      <Label className="text-xs text-muted-foreground">Saved Protocols:</Label>
+                      <div className="flex flex-wrap gap-2">
+                        {customPresets.map((preset, index) => (
+                          <div key={index} className="flex items-center gap-1">
+                            <Button
+                              variant={targetDistance === preset.distance ? "default" : "secondary"}
+                              size="sm"
+                              onClick={() => selectCustomPreset(preset)}
+                              className="h-7 px-2 text-xs"
+                            >
+                              {preset.name} ({preset.distance}m)
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => deleteCustomPreset(index)}
+                              className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </Button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  
+                  {/* Add custom preset */}
+                  {showAddPreset ? (
+                    <div className="flex items-center gap-2 p-2 rounded-lg bg-muted/50">
+                      <Input
+                        type="text"
+                        placeholder="Protocol name (e.g., Clinic Hallway)"
+                        value={newPresetName}
+                        onChange={(e) => setNewPresetName(e.target.value)}
+                        className="h-8 text-sm flex-1"
+                        onKeyDown={(e) => e.key === 'Enter' && addCustomPreset()}
+                      />
+                      <Button size="sm" onClick={addCustomPreset} className="h-8 px-2 text-xs">
+                        Save
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => setShowAddPreset(false)} className="h-8 px-2 text-xs">
+                        Cancel
+                      </Button>
+                    </div>
+                  ) : (
+                    <Button 
+                      variant="outline" 
+                      size="sm" 
+                      onClick={() => setShowAddPreset(true)}
+                      className="h-7 gap-1 text-xs"
+                    >
+                      <Plus className="h-3 w-3" />
+                      Save as Protocol
+                    </Button>
+                  )}
+                  
+                  {/* Voice guidance toggle */}
+                  <div className="flex items-center justify-between p-2 rounded-lg bg-muted/30">
+                    <div className="flex items-center gap-2">
+                      <Volume2 className="h-4 w-4 text-muted-foreground" />
+                      <Label htmlFor="voice-guidance" className="text-xs cursor-pointer">
+                        Voice Guidance (announces milestones)
+                      </Label>
+                    </div>
+                    <Switch
+                      id="voice-guidance"
+                      checked={voiceGuidanceEnabled}
+                      onCheckedChange={setVoiceGuidanceEnabled}
+                    />
+                  </div>
+                  {voiceGuidanceEnabled && (
+                    <p className="text-[10px] text-muted-foreground">
+                      Voice will announce at 25%, 50%, 75%, 90% and when target is reached.
+                    </p>
+                  )}
                   
                   <p className="text-xs text-muted-foreground">
                     Recording will continue until you reach the target distance or stop manually. 
@@ -1418,8 +1627,36 @@ BAND POWER
                       </p>
                     </div>
                   </div>
+                  </div>
+                  
+                  {/* Stair Climbing Analysis */}
+                  {stairMetrics && (stairMetrics.totalAscentSteps > 0 || stairMetrics.totalDescentSteps > 0) && (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2 mt-2">
+                      {stairMetrics.totalAscentSteps > 0 && (
+                        <div className="p-2 rounded-lg flex items-start gap-2 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800">
+                          <ArrowUp className="h-4 w-4 text-emerald-600 mt-0.5 shrink-0" />
+                          <div>
+                            <p className="text-xs font-medium">Stair Ascent: {stairMetrics.totalAscentSteps} steps</p>
+                            <p className="text-[10px] text-muted-foreground">
+                              Speed: {stairMetrics.ascentSpeed.toFixed(2)} steps/s ({stairMetrics.ascentEvents.length} event{stairMetrics.ascentEvents.length !== 1 ? 's' : ''})
+                            </p>
+                          </div>
+                        </div>
+                      )}
+                      {stairMetrics.totalDescentSteps > 0 && (
+                        <div className="p-2 rounded-lg flex items-start gap-2 bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800">
+                          <ArrowDown className="h-4 w-4 text-blue-600 mt-0.5 shrink-0" />
+                          <div>
+                            <p className="text-xs font-medium">Stair Descent: {stairMetrics.totalDescentSteps} steps</p>
+                            <p className="text-[10px] text-muted-foreground">
+                              Speed: {stairMetrics.descentSpeed.toFixed(2)} steps/s ({stairMetrics.descentEvents.length} event{stairMetrics.descentEvents.length !== 1 ? 's' : ''})
+                            </p>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
-              </div>
 
               {/* Trend Comparison */}
               {avgPreviousMetrics && previousSessions.length > 0 && (
@@ -1563,6 +1800,69 @@ BAND POWER
                     </p>
                   )}
                 </div>
+              </div>
+              
+              {/* Generate Comprehensive Report Button */}
+              <div className="pt-2 border-t">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="w-full gap-2"
+                  onClick={() => {
+                    // Create a temporary session for the report
+                    const tempSession: GaitSession = {
+                      id: `quick-${Date.now()}`,
+                      patientId: patientId || 'unknown',
+                      patientName: patientName || 'Unknown Patient',
+                      timestamp: new Date(startTimeRef.current),
+                      durationSeconds: recordingTime,
+                      type: 'quick',
+                      archived: false,
+                      rawReadings: rawReadingsRef.current,
+                      correctedReadings: correctedReadingsRef.current,
+                      gaitBandTrend: gaitBandTrendRef.current,
+                      tremorBandTrend: tremorBandTrendRef.current,
+                      metrics: {
+                        cadence: liveMetrics.cadence,
+                        stepTimeVariability: liveMetrics.stepTimeVariability,
+                        walkingSpeed: liveMetrics.speed,
+                        stepLength: liveMetrics.stepLength,
+                        strideLength: liveMetrics.strideLength,
+                        walkDistance: liveMetrics.walkDistance,
+                        walkingAsymmetry: liveMetrics.walkingAsymmetry,
+                        leftRightTimingAsymmetry: liveMetrics.leftRightTimingDiff,
+                        phaseCoordinationIndex: liveMetrics.phaseCoordinationIndex,
+                        verticalRMS: liveMetrics.verticalRMS,
+                        anteroposteriorRMS: liveMetrics.anteroposteriorRMS,
+                        mediolateralRMS: liveMetrics.mediolateralRMS,
+                        mediolateralSwayIndex: liveMetrics.mediolateralSwayIndex,
+                        harmonicRatio: liveMetrics.harmonicRatio,
+                        stepRegularity: liveMetrics.stepRegularity,
+                      },
+                      stepCount,
+                      peakIndices: peakIndicesRef.current,
+                      finalSpectrum: [],
+                    };
+                    
+                    generateComprehensiveReport({
+                      patient: {
+                        id: patientId || 'unknown',
+                        name: patientName || 'Unknown Patient',
+                        age: 0,
+                        height: 170,
+                        riskLevel: 'normal',
+                      },
+                      sessions: [tempSession],
+                      stairMetrics: stairMetrics || undefined,
+                      generatedAt: new Date(),
+                    });
+                    
+                    toast.success('Comprehensive report generated!');
+                  }}
+                >
+                  <FileText className="h-4 w-4" />
+                  Download Comprehensive PDF Report
+                </Button>
               </div>
             </CardContent>
           </Card>
