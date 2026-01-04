@@ -190,6 +190,11 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
         peakIndicesRef.current.push(correctedReadingsRef.current.length - 1);
         stepTimestampsRef.current.push(timestamp);
         
+        // Haptic feedback on step detection
+        if (navigator.vibrate) {
+          navigator.vibrate(20);
+        }
+        
         // Track gait initiation
         if (gaitStartedRef.current === null && peakIndicesRef.current.length === 1) {
           gaitStartedRef.current = timestamp - startTimeRef.current;
