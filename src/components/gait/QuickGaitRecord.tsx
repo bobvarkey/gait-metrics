@@ -5,7 +5,11 @@ import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { Play, Square, Save, RotateCcw, Activity, AlertCircle, CheckCircle2, Footprints, Scale, RotateCw, Share2, Copy, Clock, BarChart3, TrendingUp, TrendingDown, Minus, AlertTriangle, ExternalLink } from 'lucide-react';
+import { Play, Square, Save, RotateCcw, Activity, AlertCircle, CheckCircle2, Footprints, Scale, RotateCw, Share2, Copy, Clock, BarChart3, TrendingUp, TrendingDown, Minus, AlertTriangle, ExternalLink, Target, ChevronDown } from 'lucide-react';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
@@ -96,6 +100,12 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
   
   const RECOMMENDED_DURATION = 30; // seconds for reliable results
   
+  // Target distance mode
+  const [targetDistanceEnabled, setTargetDistanceEnabled] = useState(false);
+  const [targetDistance, setTargetDistance] = useState(10); // meters
+  const [targetSettingsOpen, setTargetSettingsOpen] = useState(false);
+  const TARGET_PRESETS = [5, 10, 20, 50, 100];
+  
   const audioContextRef = useRef<AudioContext | null>(null);
   
   // Play beep sound for step feedback
@@ -153,6 +163,45 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
       oscillator.stop(ctx.currentTime + (isGo ? 0.3 : 0.15));
     } catch (e) {
       console.log('[GaitRecord] Countdown beep failed:', e);
+    }
+  }, [audioEnabled]);
+
+  // Track if target was already reached to play sound only once
+  const targetReachedRef = useRef(false);
+  
+  // Play target reached sound (victory tone)
+  const playTargetReachedSound = useCallback(() => {
+    if (!audioEnabled) return;
+    
+    try {
+      if (!audioContextRef.current) {
+        audioContextRef.current = new (window.AudioContext || (window as any).webkitAudioContext)();
+      }
+      
+      const ctx = audioContextRef.current;
+      
+      // Play a short victory melody: C6 -> E6 -> G6
+      const notes = [1047, 1319, 1568]; // C6, E6, G6
+      
+      notes.forEach((freq, i) => {
+        const oscillator = ctx.createOscillator();
+        const gainNode = ctx.createGain();
+        
+        oscillator.connect(gainNode);
+        gainNode.connect(ctx.destination);
+        
+        oscillator.frequency.value = freq;
+        oscillator.type = 'sine';
+        
+        const startTime = ctx.currentTime + (i * 0.12);
+        gainNode.gain.setValueAtTime(0.12, startTime);
+        gainNode.gain.exponentialRampToValueAtTime(0.01, startTime + 0.2);
+        
+        oscillator.start(startTime);
+        oscillator.stop(startTime + 0.2);
+      });
+    } catch (e) {
+      console.log('[GaitRecord] Target reached sound failed:', e);
     }
   }, [audioEnabled]);
   
@@ -532,6 +581,8 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
     setGaitBandPower(0);
     setTremorBandPower(0);
     setAnalysisComplete(false);
+    setTargetSettingsOpen(false); // Close settings when recording starts
+    targetReachedRef.current = false; // Reset target reached flag
 
     startTimeRef.current = Date.now();
     setIsRecording(true);
@@ -695,7 +746,30 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
     setGaitBandPower(0);
     setTremorBandPower(0);
     setAnalysisComplete(false);
+    targetReachedRef.current = false;
   };
+
+  // Effect to play sound and notify when target distance is reached
+  useEffect(() => {
+    if (
+      isRecording && 
+      targetDistanceEnabled && 
+      liveMetrics.walkDistance >= targetDistance && 
+      !targetReachedRef.current
+    ) {
+      targetReachedRef.current = true;
+      playTargetReachedSound();
+      
+      // Haptic feedback
+      if (navigator.vibrate) {
+        navigator.vibrate([100, 50, 100, 50, 100]);
+      }
+      
+      toast.success(`🎯 Target of ${targetDistance}m reached!`, {
+        description: `You can continue walking or stop the recording.`
+      });
+    }
+  }, [isRecording, targetDistanceEnabled, liveMetrics.walkDistance, targetDistance, playTargetReachedSound]);
 
   const formatTime = (s: number) => {
     const mins = Math.floor(s / 60);
@@ -869,6 +943,115 @@ BAND POWER
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
+        {/* Target Distance Settings */}
+        {!isRecording && !countdownActive && (
+          <Collapsible open={targetSettingsOpen} onOpenChange={setTargetSettingsOpen}>
+            <CollapsibleTrigger asChild>
+              <Button variant="outline" size="sm" className="w-full justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Target className="h-4 w-4" />
+                  Target Distance Mode
+                  {targetDistanceEnabled && (
+                    <Badge variant="secondary" className="text-xs">
+                      {targetDistance}m
+                    </Badge>
+                  )}
+                </div>
+                <ChevronDown className={`h-4 w-4 transition-transform ${targetSettingsOpen ? 'rotate-180' : ''}`} />
+              </Button>
+            </CollapsibleTrigger>
+            <CollapsibleContent className="pt-3 space-y-3">
+              <div className="flex items-center justify-between p-3 rounded-lg bg-muted/50 border">
+                <div className="flex items-center gap-2">
+                  <Target className="h-4 w-4 text-primary" />
+                  <Label htmlFor="target-enabled" className="text-sm font-medium cursor-pointer">
+                    Enable target distance
+                  </Label>
+                </div>
+                <Switch
+                  id="target-enabled"
+                  checked={targetDistanceEnabled}
+                  onCheckedChange={setTargetDistanceEnabled}
+                />
+              </div>
+              
+              {targetDistanceEnabled && (
+                <div className="space-y-3">
+                  <div className="flex items-center gap-2">
+                    <Label htmlFor="target-distance" className="text-sm whitespace-nowrap">
+                      Target:
+                    </Label>
+                    <Input
+                      id="target-distance"
+                      type="number"
+                      min={1}
+                      max={1000}
+                      value={targetDistance}
+                      onChange={(e) => setTargetDistance(Math.max(1, parseInt(e.target.value) || 1))}
+                      className="w-20 h-8 text-sm"
+                    />
+                    <span className="text-sm text-muted-foreground">meters</span>
+                  </div>
+                  
+                  <div className="flex flex-wrap gap-2">
+                    {TARGET_PRESETS.map((preset) => (
+                      <Button
+                        key={preset}
+                        variant={targetDistance === preset ? "default" : "outline"}
+                        size="sm"
+                        onClick={() => setTargetDistance(preset)}
+                        className="h-7 px-2 text-xs"
+                      >
+                        {preset}m
+                      </Button>
+                    ))}
+                  </div>
+                  
+                  <p className="text-xs text-muted-foreground">
+                    Recording will continue until you reach the target distance or stop manually. 
+                    Audio cue will play when target is reached.
+                  </p>
+                </div>
+              )}
+            </CollapsibleContent>
+          </Collapsible>
+        )}
+        
+        {/* Target Distance Progress (during recording) */}
+        {isRecording && targetDistanceEnabled && (
+          <div className="p-3 rounded-lg bg-primary/5 border border-primary/20 space-y-2">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Target className="h-4 w-4 text-primary" />
+                <span className="text-sm font-medium">Target Progress</span>
+              </div>
+              <Badge 
+                variant={liveMetrics.walkDistance >= targetDistance ? "default" : "secondary"}
+                className={liveMetrics.walkDistance >= targetDistance ? "bg-green-500" : ""}
+              >
+                {liveMetrics.walkDistance.toFixed(1)} / {targetDistance}m
+              </Badge>
+            </div>
+            <Progress 
+              value={Math.min(100, (liveMetrics.walkDistance / targetDistance) * 100)} 
+              className="h-3"
+            />
+            <div className="flex justify-between text-xs text-muted-foreground">
+              <span>{Math.min(100, (liveMetrics.walkDistance / targetDistance) * 100).toFixed(0)}% complete</span>
+              {liveMetrics.walkDistance < targetDistance && liveMetrics.speed > 0 && (
+                <span>
+                  ~{Math.ceil((targetDistance - liveMetrics.walkDistance) / liveMetrics.speed)}s remaining
+                </span>
+              )}
+              {liveMetrics.walkDistance >= targetDistance && (
+                <span className="text-green-600 dark:text-green-400 font-medium">
+                  ✓ Target reached!
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* iOS Permission Notice */}
         {hasPermission === null && (
           <div className="p-3 rounded-lg bg-yellow-50 dark:bg-yellow-950/30 border border-yellow-200 dark:border-yellow-800">
