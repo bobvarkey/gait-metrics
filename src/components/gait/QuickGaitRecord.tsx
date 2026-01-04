@@ -4,7 +4,8 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Play, Square, Save, RotateCcw, Activity, AlertCircle, CheckCircle2, Footprints, Scale, RotateCw } from 'lucide-react';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { Play, Square, Save, RotateCcw, Activity, AlertCircle, CheckCircle2, Footprints, Scale, RotateCw, Share2, Copy, Clock } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   GravityFilter,
@@ -509,6 +510,113 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
     return `${mins}:${secs.toString().padStart(2, '0')}`;
   };
 
+  const formatTimeDetailed = (s: number) => {
+    const mins = Math.floor(s / 60);
+    const secs = s % 60;
+    return mins > 0 ? `${mins} min ${secs} sec` : `${secs} sec`;
+  };
+
+  const generateShareableReport = () => {
+    const report = {
+      timestamp: new Date().toISOString(),
+      testDuration: formatTimeDetailed(recordingTime),
+      durationSeconds: recordingTime,
+      patientName: patientName || 'Unknown',
+      patientId: patientId || 'N/A',
+      stepCount,
+      metrics: {
+        basic: {
+          cadence: liveMetrics.cadence.toFixed(1),
+          speed: liveMetrics.speed.toFixed(2),
+          stepLength: liveMetrics.stepLength.toFixed(2),
+          strideLength: liveMetrics.strideLength.toFixed(2),
+          walkDistance: liveMetrics.walkDistance.toFixed(1),
+          stepTimeVariability: liveMetrics.stepTimeVariability.toFixed(1),
+        },
+        symmetry: {
+          walkingAsymmetry: liveMetrics.walkingAsymmetry.toFixed(1),
+          leftRightTimingDiff: liveMetrics.leftRightTimingDiff.toFixed(1),
+          phaseCoordinationIndex: liveMetrics.phaseCoordinationIndex.toFixed(1),
+        },
+        stability: {
+          verticalRMS: liveMetrics.verticalRMS.toFixed(3),
+          anteroposteriorRMS: liveMetrics.anteroposteriorRMS.toFixed(3),
+          mediolateralRMS: liveMetrics.mediolateralRMS.toFixed(3),
+          mediolateralSwayIndex: liveMetrics.mediolateralSwayIndex.toFixed(3),
+          harmonicRatio: liveMetrics.harmonicRatio.toFixed(2),
+          stepRegularity: liveMetrics.stepRegularity.toFixed(2),
+        },
+        turning: {
+          turnDetected: liveMetrics.turnDetected,
+          turnDuration: liveMetrics.estimatedTurnDuration.toFixed(2),
+          turnVelocity: liveMetrics.estimatedTurnVelocity.toFixed(1),
+          gaitInitiationDelay: (liveMetrics.gaitInitiationDelay * 1000).toFixed(0),
+        },
+        bandPower: {
+          gait: gaitBandPower.toFixed(4),
+          tremor: tremorBandPower.toFixed(4),
+        }
+      }
+    };
+    return report;
+  };
+
+  const copyMetricsToClipboard = async () => {
+    const report = generateShareableReport();
+    const text = `
+GAIT ANALYSIS REPORT
+====================
+Patient: ${report.patientName} (${report.patientId})
+Time: ${new Date(report.timestamp).toLocaleString()}
+Test Duration: ${report.testDuration}
+Steps: ${report.stepCount}
+
+BASIC METRICS
+• Cadence: ${report.metrics.basic.cadence} steps/min
+• Speed: ${report.metrics.basic.speed} m/s
+• Step Length: ${report.metrics.basic.stepLength} m
+• Stride Length: ${report.metrics.basic.strideLength} m
+• Distance: ${report.metrics.basic.walkDistance} m
+• Step CV: ${report.metrics.basic.stepTimeVariability}%
+
+SYMMETRY
+• Walking Asymmetry: ${report.metrics.symmetry.walkingAsymmetry}%
+• L-R Timing Diff: ${report.metrics.symmetry.leftRightTimingDiff}%
+• Phase Coordination: ${report.metrics.symmetry.phaseCoordinationIndex}%
+
+STABILITY
+• Vertical RMS: ${report.metrics.stability.verticalRMS} m/s²
+• ML Sway Index: ${report.metrics.stability.mediolateralSwayIndex}
+• Harmonic Ratio: ${report.metrics.stability.harmonicRatio}
+• Step Regularity: ${report.metrics.stability.stepRegularity}
+
+TURNING
+• Turn Detected: ${report.metrics.turning.turnDetected ? 'Yes' : 'No'}
+• Gait Init Delay: ${report.metrics.turning.gaitInitiationDelay} ms
+
+BAND POWER
+• Gait (0.5-3 Hz): ${report.metrics.bandPower.gait}
+• Tremor (3-8 Hz): ${report.metrics.bandPower.tremor}
+`.trim();
+    
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success('Metrics copied to clipboard!');
+    } catch {
+      toast.error('Failed to copy');
+    }
+  };
+
+  const copyJsonToClipboard = async () => {
+    const report = generateShareableReport();
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(report, null, 2));
+      toast.success('JSON data copied to clipboard!');
+    } catch {
+      toast.error('Failed to copy');
+    }
+  };
+
   useEffect(() => {
     return () => {
       window.removeEventListener('devicemotion', handleMotionEvent);
@@ -565,7 +673,7 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
       </CardHeader>
       <CardContent className="space-y-4">
         {/* Recording Controls */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           {!isRecording ? (
             <Button onClick={startRecording} size="sm" className="gap-2">
               <Play className="h-4 w-4" />
@@ -587,11 +695,75 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
             <RotateCcw className="h-4 w-4" />
             Reset
           </Button>
+          
+          {/* Share Metrics Dialog */}
+          <Dialog>
+            <DialogTrigger asChild>
+              <Button size="sm" variant="outline" className="gap-2" disabled={stepCount === 0}>
+                <Share2 className="h-4 w-4" />
+                Share
+              </Button>
+            </DialogTrigger>
+            <DialogContent className="max-w-md">
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2">
+                  <Share2 className="h-5 w-5" />
+                  Share Live Metrics
+                </DialogTitle>
+              </DialogHeader>
+              <div className="space-y-4">
+                <div className="p-4 rounded-lg bg-muted/50 border">
+                  <div className="flex items-center gap-2 mb-2">
+                    <Clock className="h-4 w-4 text-muted-foreground" />
+                    <span className="text-sm font-medium">Test Duration</span>
+                  </div>
+                  <p className="text-2xl font-bold">{formatTimeDetailed(recordingTime)}</p>
+                  <p className="text-sm text-muted-foreground mt-1">{stepCount} steps detected</p>
+                </div>
+                
+                <div className="grid grid-cols-2 gap-2 text-sm">
+                  <div className="p-2 rounded bg-muted/30">
+                    <span className="text-muted-foreground">Cadence:</span>
+                    <span className="ml-1 font-medium">{liveMetrics.cadence.toFixed(0)} spm</span>
+                  </div>
+                  <div className="p-2 rounded bg-muted/30">
+                    <span className="text-muted-foreground">Speed:</span>
+                    <span className="ml-1 font-medium">{liveMetrics.speed.toFixed(2)} m/s</span>
+                  </div>
+                  <div className="p-2 rounded bg-muted/30">
+                    <span className="text-muted-foreground">Asymmetry:</span>
+                    <span className="ml-1 font-medium">{liveMetrics.walkingAsymmetry.toFixed(1)}%</span>
+                  </div>
+                  <div className="p-2 rounded bg-muted/30">
+                    <span className="text-muted-foreground">Stability:</span>
+                    <span className="ml-1 font-medium">{liveMetrics.harmonicRatio.toFixed(2)}</span>
+                  </div>
+                </div>
+
+                <div className="flex gap-2">
+                  <Button onClick={copyMetricsToClipboard} className="flex-1 gap-2">
+                    <Copy className="h-4 w-4" />
+                    Copy Report
+                  </Button>
+                  <Button onClick={copyJsonToClipboard} variant="outline" className="flex-1 gap-2">
+                    <Copy className="h-4 w-4" />
+                    Copy JSON
+                  </Button>
+                </div>
+                
+                <p className="text-xs text-muted-foreground text-center">
+                  Copy and share via messaging app or email for remote viewing
+                </p>
+              </div>
+            </DialogContent>
+          </Dialog>
+          
           <div className="ml-auto flex items-center gap-3">
             <Badge variant="secondary" className="text-sm font-mono">
               {stepCount} steps
             </Badge>
-            <div className="text-xl font-mono font-bold">
+            <div className="text-xl font-mono font-bold flex items-center gap-1">
+              <Clock className="h-4 w-4 text-muted-foreground" />
               {formatTime(recordingTime)}
             </div>
           </div>
