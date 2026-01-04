@@ -3,7 +3,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
-import { Play, Square, Save, RotateCcw, Activity, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Play, Square, Save, RotateCcw, Activity, AlertCircle, CheckCircle2, Footprints, Scale, RotateCw } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   GravityFilter,
@@ -29,6 +30,36 @@ interface QuickGaitRecordProps {
   patientName?: string;
 }
 
+// Comprehensive live metrics interface
+interface LiveMetricsState {
+  // Basic
+  cadence: number;
+  speed: number;
+  stepLength: number;
+  strideLength: number;
+  walkDistance: number;
+  stepTimeVariability: number;
+  
+  // Symmetry & Coordination
+  walkingAsymmetry: number;
+  leftRightTimingDiff: number;
+  phaseCoordinationIndex: number;
+  
+  // Stability & Balance
+  verticalRMS: number;
+  anteroposteriorRMS: number;
+  mediolateralRMS: number;
+  mediolateralSwayIndex: number;
+  harmonicRatio: number;
+  stepRegularity: number;
+  
+  // Turning (estimated from gyroscope-like patterns)
+  turnDetected: boolean;
+  estimatedTurnDuration: number;
+  estimatedTurnVelocity: number;
+  gaitInitiationDelay: number;
+}
+
 export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: QuickGaitRecordProps) {
   const { addSession } = useGaitSessions();
   
@@ -38,12 +69,28 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
   const [recordingTime, setRecordingTime] = useState(0);
   const [stepCount, setStepCount] = useState(0);
   const [canSave, setCanSave] = useState(false);
+  const [metricsTab, setMetricsTab] = useState('basic');
   
-  const [liveMetrics, setLiveMetrics] = useState({
+  const [liveMetrics, setLiveMetrics] = useState<LiveMetricsState>({
     cadence: 0,
     speed: 0,
+    stepLength: 0,
+    strideLength: 0,
+    walkDistance: 0,
+    stepTimeVariability: 0,
+    walkingAsymmetry: 0,
+    leftRightTimingDiff: 0,
+    phaseCoordinationIndex: 0,
     verticalRMS: 0,
-    asymmetry: 0,
+    anteroposteriorRMS: 0,
+    mediolateralRMS: 0,
+    mediolateralSwayIndex: 0,
+    harmonicRatio: 0,
+    stepRegularity: 0,
+    turnDetected: false,
+    estimatedTurnDuration: 0,
+    estimatedTurnVelocity: 0,
+    gaitInitiationDelay: 0,
   });
   
   const [gaitBandPower, setGaitBandPower] = useState(0);
@@ -55,10 +102,12 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
   const gaitBandTrendRef = useRef<BandPowerPoint[]>([]);
   const tremorBandTrendRef = useRef<BandPowerPoint[]>([]);
   const peakIndicesRef = useRef<number[]>([]);
+  const stepTimestampsRef = useRef<number[]>([]);
   const startTimeRef = useRef<number>(0);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const analysisIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const firstSampleTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const gaitStartedRef = useRef<number | null>(null);
 
   useEffect(() => {
     const supported = typeof window !== 'undefined' && 'DeviceMotionEvent' in window;
@@ -120,15 +169,26 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
       if (peaks.length > 0 && peaks[peaks.length - 1] > magnitudes.length - 5) {
         setStepCount(c => c + 1);
         peakIndicesRef.current.push(correctedReadingsRef.current.length - 1);
+        stepTimestampsRef.current.push(timestamp);
+        
+        // Track gait initiation
+        if (gaitStartedRef.current === null && peakIndicesRef.current.length === 1) {
+          gaitStartedRef.current = timestamp - startTimeRef.current;
+        }
       }
     }
   }, [hasMotionData]);
 
+  // Comprehensive analysis function
   const runAnalysis = useCallback(() => {
     const readings = correctedReadingsRef.current;
     if (readings.length < 50) return;
 
     const mags = readings.map(r => r.magnitude);
+    const xData = readings.map(r => r.x);
+    const yData = readings.map(r => r.y);
+    const zData = readings.map(r => r.z);
+    
     const spec = computeMagnitudeSpectrum(mags, SAMPLE_RATE, {
       nfft: 256,
       window: 'hann',
@@ -145,37 +205,144 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
     gaitBandTrendRef.current.push({ t, value: gaitPower });
     tremorBandTrendRef.current.push({ t, value: tremorPower });
 
-    // Calculate live metrics
+    // Basic metrics
     const stepMetrics = calculateStepVariability(peakIndicesRef.current, SAMPLE_RATE);
-    const verticalRMS = calculateRMS(readings.slice(-100).map(r => r.z));
-    const mlRMS = calculateRMS(readings.slice(-100).map(r => r.x));
-    
-    // Estimate walking speed from cadence and step length (simplified)
-    const estimatedStepLength = 0.4 + (stepMetrics.cadence / 100) * 0.2; // rough estimate
+    const estimatedStepLength = 0.4 + (stepMetrics.cadence / 100) * 0.2;
     const speed = (stepMetrics.cadence / 60) * estimatedStepLength;
+    const walkDistance = speed * t;
     
-    // Asymmetry from alternating peak amplitudes
-    let asymmetry = 0;
-    if (peakIndicesRef.current.length >= 4) {
+    // RMS calculations for stability
+    const recentReadings = readings.slice(-100);
+    const verticalRMS = calculateRMS(recentReadings.map(r => r.z));
+    const anteroposteriorRMS = calculateRMS(recentReadings.map(r => r.y));
+    const mediolateralRMS = calculateRMS(recentReadings.map(r => r.x));
+    
+    // Mediolateral sway index (normalized ML acceleration variance)
+    const mlMean = recentReadings.reduce((s, r) => s + r.x, 0) / recentReadings.length;
+    const mlVariance = recentReadings.reduce((s, r) => s + Math.pow(r.x - mlMean, 2), 0) / recentReadings.length;
+    const mediolateralSwayIndex = Math.sqrt(mlVariance);
+    
+    // Harmonic ratio (gait smoothness) - ratio of even to odd harmonics
+    let harmonicRatio = 0;
+    if (spec.length > 10) {
+      const fundamentalIdx = spec.findIndex(s => s.frequency > 1.5 && s.frequency < 2.5);
+      if (fundamentalIdx > 0) {
+        const evenHarmonics = spec.filter((_, i) => i % 2 === 0).reduce((s, p) => s + p.amplitude, 0);
+        const oddHarmonics = spec.filter((_, i) => i % 2 === 1).reduce((s, p) => s + p.amplitude, 0);
+        harmonicRatio = oddHarmonics > 0 ? evenHarmonics / oddHarmonics : 0;
+      }
+    }
+    
+    // Step regularity (autocorrelation at step interval)
+    let stepRegularity = 0;
+    if (mags.length > 60) {
+      const recentMags = mags.slice(-120);
+      const mean = recentMags.reduce((s, m) => s + m, 0) / recentMags.length;
+      const centered = recentMags.map(m => m - mean);
+      const variance = centered.reduce((s, m) => s + m * m, 0);
+      
+      // Autocorrelation at typical step lag (~30 samples at 60Hz = 0.5s)
+      const lag = 30;
+      if (centered.length > lag * 2) {
+        let crossCorr = 0;
+        for (let i = 0; i < centered.length - lag; i++) {
+          crossCorr += centered[i] * centered[i + lag];
+        }
+        stepRegularity = variance > 0 ? Math.abs(crossCorr / variance) : 0;
+      }
+    }
+    
+    // Symmetry metrics
+    let walkingAsymmetry = 0;
+    let leftRightTimingDiff = 0;
+    let phaseCoordinationIndex = 0;
+    
+    if (peakIndicesRef.current.length >= 6) {
       const recentPeaks = peakIndicesRef.current.slice(-10);
       const leftPeaks = recentPeaks.filter((_, i) => i % 2 === 0);
       const rightPeaks = recentPeaks.filter((_, i) => i % 2 === 1);
-      const leftAvg = leftPeaks.length > 0 
-        ? leftPeaks.reduce((s, idx) => s + mags[idx] || 0, 0) / leftPeaks.length 
-        : 0;
-      const rightAvg = rightPeaks.length > 0 
-        ? rightPeaks.reduce((s, idx) => s + mags[idx] || 0, 0) / rightPeaks.length 
-        : 0;
+      
+      // Amplitude asymmetry
+      const leftAvg = leftPeaks.reduce((s, idx) => s + (mags[idx] || 0), 0) / leftPeaks.length;
+      const rightAvg = rightPeaks.reduce((s, idx) => s + (mags[idx] || 0), 0) / rightPeaks.length;
       if (leftAvg + rightAvg > 0) {
-        asymmetry = Math.abs(leftAvg - rightAvg) / ((leftAvg + rightAvg) / 2) * 100;
+        walkingAsymmetry = Math.abs(leftAvg - rightAvg) / ((leftAvg + rightAvg) / 2) * 100;
+      }
+      
+      // Timing asymmetry
+      if (stepTimestampsRef.current.length >= 6) {
+        const timestamps = stepTimestampsRef.current.slice(-10);
+        const leftIntervals: number[] = [];
+        const rightIntervals: number[] = [];
+        
+        for (let i = 2; i < timestamps.length; i += 2) {
+          leftIntervals.push(timestamps[i] - timestamps[i - 2]);
+        }
+        for (let i = 3; i < timestamps.length; i += 2) {
+          rightIntervals.push(timestamps[i] - timestamps[i - 2]);
+        }
+        
+        if (leftIntervals.length > 0 && rightIntervals.length > 0) {
+          const leftMean = leftIntervals.reduce((s, i) => s + i, 0) / leftIntervals.length;
+          const rightMean = rightIntervals.reduce((s, i) => s + i, 0) / rightIntervals.length;
+          leftRightTimingDiff = Math.abs(leftMean - rightMean) / ((leftMean + rightMean) / 2) * 100;
+        }
+        
+        // Phase coordination index
+        const stepIntervals: number[] = [];
+        for (let i = 1; i < timestamps.length; i++) {
+          stepIntervals.push(timestamps[i] - timestamps[i - 1]);
+        }
+        if (stepIntervals.length >= 4) {
+          const intervalMean = stepIntervals.reduce((s, i) => s + i, 0) / stepIntervals.length;
+          const intervalSD = Math.sqrt(
+            stepIntervals.reduce((s, i) => s + Math.pow(i - intervalMean, 2), 0) / stepIntervals.length
+          );
+          phaseCoordinationIndex = (intervalSD / intervalMean) * 100;
+        }
       }
     }
+    
+    // Turn detection (from ML acceleration pattern changes)
+    let turnDetected = false;
+    let estimatedTurnDuration = 0;
+    let estimatedTurnVelocity = 0;
+    
+    if (readings.length > 60) {
+      const recentML = readings.slice(-60).map(r => r.x);
+      const mlRange = Math.max(...recentML) - Math.min(...recentML);
+      
+      // High ML range suggests turning
+      if (mlRange > 1.5) {
+        turnDetected = true;
+        estimatedTurnDuration = 1.0; // Approximate
+        estimatedTurnVelocity = 90 / estimatedTurnDuration; // Rough estimate
+      }
+    }
+    
+    // Gait initiation delay
+    const gaitInitiationDelay = gaitStartedRef.current !== null ? gaitStartedRef.current / 1000 : 0;
 
     setLiveMetrics({
       cadence: stepMetrics.cadence,
       speed,
+      stepLength: estimatedStepLength,
+      strideLength: estimatedStepLength * 2,
+      walkDistance,
+      stepTimeVariability: stepMetrics.stepTimeCV,
+      walkingAsymmetry,
+      leftRightTimingDiff,
+      phaseCoordinationIndex,
       verticalRMS,
-      asymmetry,
+      anteroposteriorRMS,
+      mediolateralRMS,
+      mediolateralSwayIndex,
+      harmonicRatio,
+      stepRegularity,
+      turnDetected,
+      estimatedTurnDuration,
+      estimatedTurnVelocity,
+      gaitInitiationDelay,
     });
   }, []);
 
@@ -196,11 +363,20 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
     gaitBandTrendRef.current = [];
     tremorBandTrendRef.current = [];
     peakIndicesRef.current = [];
+    stepTimestampsRef.current = [];
+    gaitStartedRef.current = null;
     setHasMotionData(false);
     setStepCount(0);
     setRecordingTime(0);
     setCanSave(false);
-    setLiveMetrics({ cadence: 0, speed: 0, verticalRMS: 0, asymmetry: 0 });
+    setLiveMetrics({
+      cadence: 0, speed: 0, stepLength: 0, strideLength: 0, walkDistance: 0,
+      stepTimeVariability: 0, walkingAsymmetry: 0, leftRightTimingDiff: 0,
+      phaseCoordinationIndex: 0, verticalRMS: 0, anteroposteriorRMS: 0,
+      mediolateralRMS: 0, mediolateralSwayIndex: 0, harmonicRatio: 0,
+      stepRegularity: 0, turnDetected: false, estimatedTurnDuration: 0,
+      estimatedTurnVelocity: 0, gaitInitiationDelay: 0,
+    });
     setGaitBandPower(0);
     setTremorBandPower(0);
 
@@ -217,7 +393,7 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
       setRecordingTime(t => t + 1);
     }, 1000);
 
-    analysisIntervalRef.current = setInterval(runAnalysis, 1000);
+    analysisIntervalRef.current = setInterval(runAnalysis, 500); // More frequent updates
 
     toast.success('Recording started');
   };
@@ -255,17 +431,26 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
       maxHz: 10,
     });
     const dominant = findDominantFrequency(spec, { min: 0.5, max: 5 });
-    const stepMetrics = calculateStepVariability(peakIndicesRef.current, SAMPLE_RATE);
 
     const metrics: Partial<GaitSessionMetrics> = {
-      cadence: stepMetrics.cadence,
-      stepTimeVariability: stepMetrics.stepTimeCV,
+      cadence: liveMetrics.cadence,
+      stepTimeVariability: liveMetrics.stepTimeVariability,
       walkingSpeed: liveMetrics.speed,
-      walkingAsymmetry: liveMetrics.asymmetry,
-      verticalRMS: calculateRMS(readings.map(r => r.z)),
-      anteroposteriorRMS: calculateRMS(readings.map(r => r.y)),
-      mediolateralRMS: calculateRMS(readings.map(r => r.x)),
-      walkDistance: liveMetrics.speed * recordingTime,
+      stepLength: liveMetrics.stepLength,
+      strideLength: liveMetrics.strideLength,
+      walkDistance: liveMetrics.walkDistance,
+      walkingAsymmetry: liveMetrics.walkingAsymmetry,
+      leftRightTimingAsymmetry: liveMetrics.leftRightTimingDiff,
+      phaseCoordinationIndex: liveMetrics.phaseCoordinationIndex,
+      verticalRMS: liveMetrics.verticalRMS,
+      anteroposteriorRMS: liveMetrics.anteroposteriorRMS,
+      mediolateralRMS: liveMetrics.mediolateralRMS,
+      mediolateralSwayIndex: liveMetrics.mediolateralSwayIndex,
+      harmonicRatio: liveMetrics.harmonicRatio,
+      stepRegularity: liveMetrics.stepRegularity,
+      turnDuration: liveMetrics.estimatedTurnDuration,
+      turnAngularVelocity: liveMetrics.estimatedTurnVelocity,
+      gaitInitiationTime: liveMetrics.gaitInitiationDelay,
     };
 
     const sessionId = addSession({
@@ -290,10 +475,8 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
     setCanSave(false);
     onSessionSaved?.(sessionId);
     
-    // Reset for next recording
     setRecordingTime(0);
     setStepCount(0);
-    setLiveMetrics({ cadence: 0, speed: 0, verticalRMS: 0, asymmetry: 0 });
   };
 
   const resetRecording = () => {
@@ -302,11 +485,20 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
     gaitBandTrendRef.current = [];
     tremorBandTrendRef.current = [];
     peakIndicesRef.current = [];
+    stepTimestampsRef.current = [];
+    gaitStartedRef.current = null;
     setHasMotionData(false);
     setStepCount(0);
     setRecordingTime(0);
     setCanSave(false);
-    setLiveMetrics({ cadence: 0, speed: 0, verticalRMS: 0, asymmetry: 0 });
+    setLiveMetrics({
+      cadence: 0, speed: 0, stepLength: 0, strideLength: 0, walkDistance: 0,
+      stepTimeVariability: 0, walkingAsymmetry: 0, leftRightTimingDiff: 0,
+      phaseCoordinationIndex: 0, verticalRMS: 0, anteroposteriorRMS: 0,
+      mediolateralRMS: 0, mediolateralSwayIndex: 0, harmonicRatio: 0,
+      stepRegularity: 0, turnDetected: false, estimatedTurnDuration: 0,
+      estimatedTurnVelocity: 0, gaitInitiationDelay: 0,
+    });
     setGaitBandPower(0);
     setTremorBandPower(0);
   };
@@ -325,6 +517,16 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
     };
   }, [handleMotionEvent]);
 
+  const MetricBox = ({ label, value, unit, highlight }: { label: string; value: number; unit: string; highlight?: boolean }) => (
+    <div className={`p-2 rounded-lg ${highlight ? 'bg-primary/10 border border-primary/30' : 'bg-muted/50'}`}>
+      <div className="text-[10px] text-muted-foreground uppercase tracking-wide">{label}</div>
+      <div className={`text-lg font-bold ${highlight ? 'text-primary' : ''}`}>
+        {value.toFixed(unit === 'steps' || unit === 'steps/min' ? 0 : 2)}
+      </div>
+      <div className="text-[10px] text-muted-foreground">{unit}</div>
+    </div>
+  );
+
   return (
     <Card>
       <CardHeader className="pb-3">
@@ -333,24 +535,32 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
             <Activity className="h-4 w-4 text-primary" />
             Quick Gait Recording
           </CardTitle>
-          {hasPermission === true && hasMotionData && (
-            <Badge variant="outline" className="gap-1 text-xs">
-              <CheckCircle2 className="h-3 w-3 text-green-500" />
-              Streaming
-            </Badge>
-          )}
-          {hasPermission === true && !hasMotionData && isRecording && (
-            <Badge variant="outline" className="gap-1 text-xs">
-              <AlertCircle className="h-3 w-3 text-yellow-500" />
-              Waiting...
-            </Badge>
-          )}
-          {hasPermission === false && (
-            <Badge variant="destructive" className="gap-1 text-xs">
-              <AlertCircle className="h-3 w-3" />
-              Unavailable
-            </Badge>
-          )}
+          <div className="flex items-center gap-2">
+            {hasPermission === true && hasMotionData && (
+              <Badge variant="outline" className="gap-1 text-xs">
+                <CheckCircle2 className="h-3 w-3 text-green-500" />
+                Streaming
+              </Badge>
+            )}
+            {hasPermission === true && !hasMotionData && isRecording && (
+              <Badge variant="outline" className="gap-1 text-xs">
+                <AlertCircle className="h-3 w-3 text-yellow-500" />
+                Waiting...
+              </Badge>
+            )}
+            {hasPermission === false && (
+              <Badge variant="destructive" className="gap-1 text-xs">
+                <AlertCircle className="h-3 w-3" />
+                Unavailable
+              </Badge>
+            )}
+            {liveMetrics.turnDetected && (
+              <Badge className="gap-1 text-xs bg-purple-500">
+                <RotateCw className="h-3 w-3" />
+                Turn
+              </Badge>
+            )}
+          </div>
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -370,21 +580,20 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
           {canSave && (
             <Button onClick={saveSession} size="sm" variant="secondary" className="gap-2">
               <Save className="h-4 w-4" />
-              Save Session
+              Save
             </Button>
           )}
-          <Button
-            onClick={resetRecording}
-            size="sm"
-            variant="outline"
-            disabled={isRecording}
-            className="gap-2"
-          >
+          <Button onClick={resetRecording} size="sm" variant="outline" disabled={isRecording} className="gap-2">
             <RotateCcw className="h-4 w-4" />
             Reset
           </Button>
-          <div className="ml-auto text-xl font-mono font-bold">
-            {formatTime(recordingTime)}
+          <div className="ml-auto flex items-center gap-3">
+            <Badge variant="secondary" className="text-sm font-mono">
+              {stepCount} steps
+            </Badge>
+            <div className="text-xl font-mono font-bold">
+              {formatTime(recordingTime)}
+            </div>
           </div>
         </div>
 
@@ -396,41 +605,82 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
               <span className="text-sm text-muted-foreground">Recording...</span>
             </div>
             <Progress value={(recordingTime / 180) * 100} className="h-1" />
-            <p className="text-xs text-muted-foreground">Target: 1-3 minutes</p>
           </div>
         )}
 
-        {/* Live Metrics Grid */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <div className="p-3 rounded-lg bg-muted/50">
-            <div className="text-xs text-muted-foreground">Steps</div>
-            <div className="text-xl font-bold">{stepCount}</div>
-          </div>
-          <div className="p-3 rounded-lg bg-muted/50">
-            <div className="text-xs text-muted-foreground">Cadence</div>
-            <div className="text-xl font-bold">{liveMetrics.cadence.toFixed(0)}</div>
-            <div className="text-xs text-muted-foreground">steps/min</div>
-          </div>
-          <div className="p-3 rounded-lg bg-muted/50">
-            <div className="text-xs text-muted-foreground">Est. Speed</div>
-            <div className="text-xl font-bold">{liveMetrics.speed.toFixed(2)}</div>
-            <div className="text-xs text-muted-foreground">m/s</div>
-          </div>
-          <div className="p-3 rounded-lg bg-muted/50">
-            <div className="text-xs text-muted-foreground">Asymmetry</div>
-            <div className="text-xl font-bold">{liveMetrics.asymmetry.toFixed(1)}</div>
-            <div className="text-xs text-muted-foreground">%</div>
-          </div>
-        </div>
+        {/* Metrics Tabs */}
+        <Tabs value={metricsTab} onValueChange={setMetricsTab} className="w-full">
+          <TabsList className="grid w-full grid-cols-4 h-8">
+            <TabsTrigger value="basic" className="text-xs gap-1">
+              <Footprints className="h-3 w-3" />
+              Basic
+            </TabsTrigger>
+            <TabsTrigger value="symmetry" className="text-xs gap-1">
+              <Activity className="h-3 w-3" />
+              Symmetry
+            </TabsTrigger>
+            <TabsTrigger value="stability" className="text-xs gap-1">
+              <Scale className="h-3 w-3" />
+              Stability
+            </TabsTrigger>
+            <TabsTrigger value="turning" className="text-xs gap-1">
+              <RotateCw className="h-3 w-3" />
+              Turning
+            </TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="basic" className="mt-3">
+            <div className="grid grid-cols-3 md:grid-cols-6 gap-2">
+              <MetricBox label="Cadence" value={liveMetrics.cadence} unit="steps/min" highlight />
+              <MetricBox label="Speed" value={liveMetrics.speed} unit="m/s" highlight />
+              <MetricBox label="Step Length" value={liveMetrics.stepLength} unit="m" />
+              <MetricBox label="Stride" value={liveMetrics.strideLength} unit="m" />
+              <MetricBox label="Distance" value={liveMetrics.walkDistance} unit="m" />
+              <MetricBox label="Step CV" value={liveMetrics.stepTimeVariability} unit="%" />
+            </div>
+          </TabsContent>
+
+          <TabsContent value="symmetry" className="mt-3">
+            <div className="grid grid-cols-3 gap-2">
+              <MetricBox label="Walking Asymmetry" value={liveMetrics.walkingAsymmetry} unit="%" highlight />
+              <MetricBox label="L-R Timing Diff" value={liveMetrics.leftRightTimingDiff} unit="%" />
+              <MetricBox label="Phase Coord Index" value={liveMetrics.phaseCoordinationIndex} unit="%" />
+            </div>
+          </TabsContent>
+
+          <TabsContent value="stability" className="mt-3">
+            <div className="grid grid-cols-3 md:grid-cols-6 gap-2">
+              <MetricBox label="Vertical RMS" value={liveMetrics.verticalRMS} unit="m/s²" highlight />
+              <MetricBox label="ML Sway Index" value={liveMetrics.mediolateralSwayIndex} unit="" highlight />
+              <MetricBox label="Harmonic Ratio" value={liveMetrics.harmonicRatio} unit="" />
+              <MetricBox label="AP RMS" value={liveMetrics.anteroposteriorRMS} unit="m/s²" />
+              <MetricBox label="ML RMS" value={liveMetrics.mediolateralRMS} unit="m/s²" />
+              <MetricBox label="Step Regularity" value={liveMetrics.stepRegularity} unit="" />
+            </div>
+          </TabsContent>
+
+          <TabsContent value="turning" className="mt-3">
+            <div className="grid grid-cols-3 gap-2">
+              <MetricBox label="Turn Duration" value={liveMetrics.estimatedTurnDuration} unit="s" highlight={liveMetrics.turnDetected} />
+              <MetricBox label="Turn Velocity" value={liveMetrics.estimatedTurnVelocity} unit="°/s" />
+              <MetricBox label="Gait Init Delay" value={liveMetrics.gaitInitiationDelay * 1000} unit="ms" />
+            </div>
+            {liveMetrics.turnDetected && (
+              <div className="mt-2 p-2 rounded bg-purple-50 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-800">
+                <p className="text-xs text-purple-700 dark:text-purple-300">Turn detected in recent movement</p>
+              </div>
+            )}
+          </TabsContent>
+        </Tabs>
 
         {/* Band Power */}
-        <div className="grid grid-cols-2 gap-3">
-          <div className="p-3 rounded-lg border">
-            <div className="text-xs text-muted-foreground">Gait Band (0.5-3 Hz)</div>
+        <div className="grid grid-cols-2 gap-2">
+          <div className="p-2 rounded-lg border">
+            <div className="text-[10px] text-muted-foreground">Gait Band (0.5-3 Hz)</div>
             <div className="text-lg font-bold text-primary">{gaitBandPower.toFixed(3)}</div>
           </div>
-          <div className="p-3 rounded-lg border">
-            <div className="text-xs text-muted-foreground">Tremor Band (3-8 Hz)</div>
+          <div className="p-2 rounded-lg border">
+            <div className="text-[10px] text-muted-foreground">Tremor Band (3-8 Hz)</div>
             <div className="text-lg font-bold text-orange-500">{tremorBandPower.toFixed(3)}</div>
           </div>
         </div>
