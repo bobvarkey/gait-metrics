@@ -90,6 +90,11 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
   const [audioEnabled, setAudioEnabled] = useState(true);
   const [isAnalysing, setIsAnalysing] = useState(false);
   const [analysisComplete, setAnalysisComplete] = useState(false);
+  const [countdownActive, setCountdownActive] = useState(false);
+  const [countdownValue, setCountdownValue] = useState(3);
+  const [showCountdownOption, setShowCountdownOption] = useState(true);
+  
+  const RECOMMENDED_DURATION = 30; // seconds for reliable results
   
   const audioContextRef = useRef<AudioContext | null>(null);
   
@@ -119,6 +124,35 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
       oscillator.stop(ctx.currentTime + 0.05);
     } catch (e) {
       console.log('[GaitRecord] Audio playback failed:', e);
+    }
+  }, [audioEnabled]);
+
+  // Play countdown beep (different tone)
+  const playCountdownBeep = useCallback((isGo: boolean = false) => {
+    if (!audioEnabled) return;
+    
+    try {
+      if (!audioContextRef.current) {
+        audioContextRef.current = new (window.AudioContext || (window as any).webkitAudioContext)();
+      }
+      
+      const ctx = audioContextRef.current;
+      const oscillator = ctx.createOscillator();
+      const gainNode = ctx.createGain();
+      
+      oscillator.connect(gainNode);
+      gainNode.connect(ctx.destination);
+      
+      oscillator.frequency.value = isGo ? 1047 : 523; // C6 for GO, C5 for countdown
+      oscillator.type = 'sine';
+      
+      gainNode.gain.setValueAtTime(0.15, ctx.currentTime);
+      gainNode.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + (isGo ? 0.3 : 0.15));
+      
+      oscillator.start(ctx.currentTime);
+      oscillator.stop(ctx.currentTime + (isGo ? 0.3 : 0.15));
+    } catch (e) {
+      console.log('[GaitRecord] Countdown beep failed:', e);
     }
   }, [audioEnabled]);
   
@@ -431,8 +465,9 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
     });
   }, []);
 
-  const startRecording = async () => {
-    console.log('[GaitRecord] Starting recording, permission status:', hasPermission);
+  // Start countdown before recording
+  const startWithCountdown = async () => {
+    console.log('[GaitRecord] Starting countdown...');
     
     // iOS requires permission request on user gesture
     if (hasPermission === null) {
@@ -442,7 +477,6 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
         console.log('[GaitRecord] Permission not granted, aborting');
         return;
       }
-      // Continue to start recording after permission granted
     }
     
     if (hasPermission === false) {
@@ -450,6 +484,28 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
       return;
     }
 
+    setCountdownActive(true);
+    setCountdownValue(3);
+    
+    // Countdown sequence
+    playCountdownBeep(false);
+    
+    const countdownInterval = setInterval(() => {
+      setCountdownValue(prev => {
+        if (prev <= 1) {
+          clearInterval(countdownInterval);
+          setCountdownActive(false);
+          playCountdownBeep(true); // GO beep
+          actualStartRecording();
+          return 0;
+        }
+        playCountdownBeep(false);
+        return prev - 1;
+      });
+    }, 1000);
+  };
+
+  const actualStartRecording = () => {
     // Reset all state
     console.log('[GaitRecord] Resetting state and starting...');
     gravityFilterRef.current = new GravityFilter(0.95);
@@ -475,6 +531,7 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
     });
     setGaitBandPower(0);
     setTremorBandPower(0);
+    setAnalysisComplete(false);
 
     startTimeRef.current = Date.now();
     setIsRecording(true);
@@ -496,6 +553,27 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
     analysisIntervalRef.current = setInterval(runAnalysis, 500);
 
     toast.success('Recording started - start walking!');
+  };
+
+  const startRecording = async () => {
+    console.log('[GaitRecord] Starting recording, permission status:', hasPermission);
+    
+    // iOS requires permission request on user gesture
+    if (hasPermission === null) {
+      console.log('[GaitRecord] Requesting iOS permission...');
+      const granted = await requestPermission();
+      if (!granted) {
+        console.log('[GaitRecord] Permission not granted, aborting');
+        return;
+      }
+    }
+    
+    if (hasPermission === false) {
+      toast.error('Motion sensor not available. Please enable motion access in your device settings.');
+      return;
+    }
+
+    actualStartRecording();
   };
 
   const stopRecording = () => {
@@ -808,26 +886,45 @@ BAND POWER
           </div>
         )}
         
+        {/* Countdown Overlay */}
+        {countdownActive && (
+          <div className="fixed inset-0 z-50 bg-background/95 flex items-center justify-center animate-fade-in">
+            <div className="text-center space-y-4">
+              <div className="text-8xl font-bold text-primary animate-scale-in">
+                {countdownValue}
+              </div>
+              <p className="text-xl text-muted-foreground">Get ready to walk...</p>
+              <p className="text-sm text-muted-foreground">Recording will start automatically</p>
+            </div>
+          </div>
+        )}
+        
         {/* Recording Controls */}
         <div className="flex items-center gap-2 flex-wrap">
-          {!isRecording ? (
-            <Button onClick={startRecording} size="sm" className="gap-2">
-              <Play className="h-4 w-4" />
-              {hasPermission === null ? 'Grant Permission & Start' : 'Start'}
-            </Button>
-          ) : (
+          {!isRecording && !countdownActive ? (
+            <>
+              <Button onClick={startWithCountdown} size="sm" className="gap-2">
+                <Play className="h-4 w-4" />
+                {hasPermission === null ? 'Grant & Start (3s countdown)' : 'Start (3s)'}
+              </Button>
+              <Button onClick={startRecording} size="sm" variant="outline" className="gap-2">
+                <Play className="h-4 w-4" />
+                Start Now
+              </Button>
+            </>
+          ) : isRecording ? (
             <Button onClick={stopRecording} size="sm" variant="destructive" className="gap-2">
               <Square className="h-4 w-4" />
               Stop
             </Button>
-          )}
+          ) : null}
           {canSave && (
             <Button onClick={saveSession} size="sm" variant="secondary" className="gap-2">
               <Save className="h-4 w-4" />
               Save
             </Button>
           )}
-          <Button onClick={resetRecording} size="sm" variant="outline" disabled={isRecording} className="gap-2">
+          <Button onClick={resetRecording} size="sm" variant="outline" disabled={isRecording || countdownActive} className="gap-2">
             <RotateCcw className="h-4 w-4" />
             Reset
           </Button>
@@ -844,7 +941,7 @@ BAND POWER
           {/* Analyse Now Button */}
           <Button 
             onClick={() => {
-              if (correctedReadingsRef.current.length > 50) {
+              if (correctedReadingsRef.current.length >= 10) {
                 setIsAnalysing(true);
                 runAnalysis();
                 setTimeout(() => {
@@ -858,7 +955,7 @@ BAND POWER
             }} 
             size="sm" 
             variant={analysisComplete ? "secondary" : "default"}
-            disabled={isRecording || correctedReadingsRef.current.length < 50}
+            disabled={isRecording || countdownActive || correctedReadingsRef.current.length < 10}
             className="gap-2"
           >
             <BarChart3 className={`h-4 w-4 ${isAnalysing ? 'animate-pulse' : ''}`} />
@@ -958,14 +1055,51 @@ BAND POWER
           </div>
         </div>
 
-        {/* Recording Progress */}
+        {/* Recording Progress with Recommended Duration */}
         {isRecording && (
-          <div className="space-y-2">
-            <div className="flex items-center gap-2">
-              <div className="h-2 w-2 rounded-full bg-red-500 animate-pulse" />
-              <span className="text-sm text-muted-foreground">Recording...</span>
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <div className="h-2 w-2 rounded-full bg-red-500 animate-pulse" />
+                <span className="text-sm text-muted-foreground">Recording...</span>
+              </div>
+              {recordingTime < RECOMMENDED_DURATION && (
+                <span className="text-xs text-amber-600 dark:text-amber-400 flex items-center gap-1">
+                  <Clock className="h-3 w-3" />
+                  {RECOMMENDED_DURATION - recordingTime}s to recommended
+                </span>
+              )}
+              {recordingTime >= RECOMMENDED_DURATION && (
+                <span className="text-xs text-green-600 dark:text-green-400 flex items-center gap-1">
+                  <CheckCircle2 className="h-3 w-3" />
+                  Recommended duration reached
+                </span>
+              )}
             </div>
-            <Progress value={(recordingTime / 180) * 100} className="h-1" />
+            
+            {/* Progress bar with milestone markers */}
+            <div className="relative">
+              <Progress 
+                value={Math.min((recordingTime / 180) * 100, 100)} 
+                className={`h-2 ${recordingTime >= RECOMMENDED_DURATION ? '[&>div]:bg-green-500' : ''}`}
+              />
+              {/* 30-second milestone marker */}
+              <div 
+                className="absolute top-0 h-2 w-0.5 bg-amber-500"
+                style={{ left: `${(RECOMMENDED_DURATION / 180) * 100}%` }}
+                title="Recommended minimum (30s)"
+              />
+            </div>
+            
+            <div className="flex justify-between text-[10px] text-muted-foreground">
+              <span>0s</span>
+              <span className={`${recordingTime >= RECOMMENDED_DURATION ? 'text-green-600 font-medium' : 'text-amber-600'}`}>
+                30s (min)
+              </span>
+              <span>1 min</span>
+              <span>2 min</span>
+              <span>3 min</span>
+            </div>
           </div>
         )}
 
