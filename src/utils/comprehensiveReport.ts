@@ -109,10 +109,11 @@ export function generateComprehensiveReport(data: ComprehensiveReportData): void
   if (sessions.length > 0) {
     const sessionTableData = sessions.slice(0, 10).map(s => {
       const metrics = s.metrics || {};
+      const durationNote = s.durationSeconds < 30 ? ' *' : '';
       return [
         new Date(s.timestamp).toLocaleDateString(),
         s.type,
-        `${s.durationSeconds}s`,
+        `${s.durationSeconds}s${durationNote}`,
         s.stepCount.toString(),
         metrics.cadence ? `${metrics.cadence.toFixed(0)}` : '—',
         metrics.walkingSpeed ? `${metrics.walkingSpeed.toFixed(2)}` : '—',
@@ -137,7 +138,19 @@ export function generateComprehensiveReport(data: ComprehensiveReportData): void
       },
     });
 
-    yPos = (doc as any).lastAutoTable.finalY + 10;
+    yPos = (doc as any).lastAutoTable.finalY + 5;
+    
+    // Add note about short recordings
+    const shortSessions = sessions.filter(s => s.durationSeconds < 30);
+    if (shortSessions.length > 0) {
+      doc.setFontSize(8);
+      doc.setTextColor(...MUTED_COLOR);
+      doc.setFont('helvetica', 'italic');
+      doc.text('* Short recording (<30s) - results may have limited accuracy', 15, yPos);
+      yPos += 8;
+    } else {
+      yPos += 5;
+    }
   } else {
     yPos += 15;
     doc.setFontSize(10);
