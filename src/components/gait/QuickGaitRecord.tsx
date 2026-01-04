@@ -112,37 +112,55 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
 
   useEffect(() => {
     const supported = typeof window !== 'undefined' && 'DeviceMotionEvent' in window;
+    console.log('[GaitRecord] DeviceMotionEvent supported:', supported);
+    
     if (!supported) {
+      console.log('[GaitRecord] Motion sensors not supported on this device');
       setHasPermission(false);
       return;
     }
+    
+    // Check if iOS requires permission request
     if (typeof (DeviceMotionEvent as any).requestPermission === 'function') {
-      setHasPermission(null);
+      console.log('[GaitRecord] iOS detected - permission request required');
+      setHasPermission(null); // null means "needs to request"
     } else {
+      console.log('[GaitRecord] Non-iOS device - motion available without permission');
       setHasPermission(true);
     }
   }, []);
 
-  const requestPermission = async () => {
+  const requestPermission = async (): Promise<boolean> => {
+    console.log('[GaitRecord] Requesting motion permission...');
     try {
       if (typeof (DeviceMotionEvent as any).requestPermission === 'function') {
         const permission = await (DeviceMotionEvent as any).requestPermission();
-        setHasPermission(permission === 'granted');
-        if (permission !== 'granted') {
-          toast.error('Motion sensor permission denied');
+        console.log('[GaitRecord] Permission result:', permission);
+        const granted = permission === 'granted';
+        setHasPermission(granted);
+        if (!granted) {
+          toast.error('Motion sensor permission denied. Please allow access in Settings.');
         }
+        return granted;
       }
-    } catch {
-      toast.error('Failed to request motion permission');
+      return true;
+    } catch (error) {
+      console.error('[GaitRecord] Permission request failed:', error);
+      toast.error('Failed to request motion permission. Make sure you\'re using Safari on iOS.');
       setHasPermission(false);
+      return false;
     }
   };
 
   const handleMotionEvent = useCallback((event: DeviceMotionEvent) => {
     const accel = event.accelerationIncludingGravity;
-    if (!accel || accel.x === null || accel.y === null || accel.z === null) return;
+    if (!accel || accel.x === null || accel.y === null || accel.z === null) {
+      console.log('[GaitRecord] Received motion event but no valid acceleration data');
+      return;
+    }
 
     if (!hasMotionData) {
+      console.log('[GaitRecord] First motion data received:', { x: accel.x, y: accel.y, z: accel.z });
       setHasMotionData(true);
       if (firstSampleTimeoutRef.current) {
         clearTimeout(firstSampleTimeoutRef.current);
@@ -348,16 +366,26 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
   }, []);
 
   const startRecording = async () => {
+    console.log('[GaitRecord] Starting recording, permission status:', hasPermission);
+    
+    // iOS requires permission request on user gesture
     if (hasPermission === null) {
-      await requestPermission();
-      return;
+      console.log('[GaitRecord] Requesting iOS permission...');
+      const granted = await requestPermission();
+      if (!granted) {
+        console.log('[GaitRecord] Permission not granted, aborting');
+        return;
+      }
+      // Continue to start recording after permission granted
     }
-    if (!hasPermission) {
-      toast.error('Motion sensor not available');
+    
+    if (hasPermission === false) {
+      toast.error('Motion sensor not available. Please enable motion access in your device settings.');
       return;
     }
 
-    // Reset
+    // Reset all state
+    console.log('[GaitRecord] Resetting state and starting...');
     gravityFilterRef.current = new GravityFilter(0.95);
     rawReadingsRef.current = [];
     correctedReadingsRef.current = [];
@@ -384,19 +412,23 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
     startTimeRef.current = Date.now();
     setIsRecording(true);
 
+    // Add event listener
+    console.log('[GaitRecord] Adding devicemotion event listener');
     window.addEventListener('devicemotion', handleMotionEvent);
 
+    // Timeout warning if no data received
     firstSampleTimeoutRef.current = setTimeout(() => {
-      toast.error('No motion data. Try on a mobile device.');
-    }, 2000);
+      console.log('[GaitRecord] No motion data received after 3 seconds');
+      toast.error('No motion data detected. Ensure you\'re using a mobile device with motion sensors enabled.');
+    }, 3000);
 
     timerRef.current = setInterval(() => {
       setRecordingTime(t => t + 1);
     }, 1000);
 
-    analysisIntervalRef.current = setInterval(runAnalysis, 500); // More frequent updates
+    analysisIntervalRef.current = setInterval(runAnalysis, 500);
 
-    toast.success('Recording started');
+    toast.success('Recording started - start walking!');
   };
 
   const stopRecording = () => {
@@ -672,12 +704,29 @@ BAND POWER
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
+        {/* iOS Permission Notice */}
+        {hasPermission === null && (
+          <div className="p-3 rounded-lg bg-yellow-50 dark:bg-yellow-950/30 border border-yellow-200 dark:border-yellow-800">
+            <div className="flex items-start gap-2">
+              <AlertCircle className="h-5 w-5 text-yellow-600 dark:text-yellow-400 mt-0.5" />
+              <div>
+                <p className="text-sm font-medium text-yellow-800 dark:text-yellow-200">
+                  iOS Motion Permission Required
+                </p>
+                <p className="text-xs text-yellow-700 dark:text-yellow-300 mt-1">
+                  Tap "Start" below to grant motion sensor access. This is required for gait analysis on iOS devices.
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+        
         {/* Recording Controls */}
         <div className="flex items-center gap-2 flex-wrap">
           {!isRecording ? (
             <Button onClick={startRecording} size="sm" className="gap-2">
               <Play className="h-4 w-4" />
-              Start
+              {hasPermission === null ? 'Grant Permission & Start' : 'Start'}
             </Button>
           ) : (
             <Button onClick={stopRecording} size="sm" variant="destructive" className="gap-2">
