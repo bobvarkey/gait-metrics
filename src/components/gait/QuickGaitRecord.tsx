@@ -71,6 +71,39 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
   const [stepCount, setStepCount] = useState(0);
   const [canSave, setCanSave] = useState(false);
   const [metricsTab, setMetricsTab] = useState('basic');
+  const [stepPulse, setStepPulse] = useState(false);
+  const [audioEnabled, setAudioEnabled] = useState(true);
+  
+  const audioContextRef = useRef<AudioContext | null>(null);
+  
+  // Play beep sound for step feedback
+  const playStepBeep = useCallback(() => {
+    if (!audioEnabled) return;
+    
+    try {
+      if (!audioContextRef.current) {
+        audioContextRef.current = new (window.AudioContext || (window as any).webkitAudioContext)();
+      }
+      
+      const ctx = audioContextRef.current;
+      const oscillator = ctx.createOscillator();
+      const gainNode = ctx.createGain();
+      
+      oscillator.connect(gainNode);
+      gainNode.connect(ctx.destination);
+      
+      oscillator.frequency.value = 880; // A5 note
+      oscillator.type = 'sine';
+      
+      gainNode.gain.setValueAtTime(0.1, ctx.currentTime);
+      gainNode.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.05);
+      
+      oscillator.start(ctx.currentTime);
+      oscillator.stop(ctx.currentTime + 0.05);
+    } catch (e) {
+      console.log('[GaitRecord] Audio playback failed:', e);
+    }
+  }, [audioEnabled]);
   
   const [liveMetrics, setLiveMetrics] = useState<LiveMetricsState>({
     cadence: 0,
@@ -194,6 +227,13 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
         if (navigator.vibrate) {
           navigator.vibrate(20);
         }
+        
+        // Audio feedback (beep) for iOS and other devices
+        playStepBeep();
+        
+        // Visual pulse animation
+        setStepPulse(true);
+        setTimeout(() => setStepPulse(false), 150);
         
         // Track gait initiation
         if (gaitStartedRef.current === null && peakIndicesRef.current.length === 1) {
@@ -821,7 +861,19 @@ BAND POWER
           </Dialog>
           
           <div className="ml-auto flex items-center gap-3">
-            <Badge variant="secondary" className="text-sm font-mono">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setAudioEnabled(!audioEnabled)}
+              className="h-7 px-2 text-xs"
+              title={audioEnabled ? 'Disable audio feedback' : 'Enable audio feedback'}
+            >
+              {audioEnabled ? '🔊' : '🔇'}
+            </Button>
+            <Badge 
+              variant="secondary" 
+              className={`text-sm font-mono transition-all duration-150 ${stepPulse ? 'scale-110 bg-primary text-primary-foreground' : ''}`}
+            >
               {stepCount} steps
             </Badge>
             <div className="text-xl font-mono font-bold flex items-center gap-1">
