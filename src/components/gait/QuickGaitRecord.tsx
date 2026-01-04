@@ -264,10 +264,10 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
     }
   }, [playStepBeep]);
 
-  // Comprehensive analysis function
+  // Comprehensive analysis function - works with any amount of data
   const runAnalysis = useCallback(() => {
     const readings = correctedReadingsRef.current;
-    if (readings.length < 50) return;
+    if (readings.length < 10) return; // Minimum 10 samples (~0.17 seconds)
 
     const mags = readings.map(r => r.magnitude);
     const xData = readings.map(r => r.x);
@@ -512,16 +512,27 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
       clearInterval(analysisIntervalRef.current);
     }
 
-    if (correctedReadingsRef.current.length > 50) {
+    // Allow saving with any amount of data (minimum 10 samples)
+    if (correctedReadingsRef.current.length >= 10) {
       setCanSave(true);
       // Auto-analysis when recording stops
       setIsAnalysing(true);
       runAnalysis();
       setIsAnalysing(false);
       setAnalysisComplete(true);
-      toast.success(`Recording complete: ${stepCount} steps - Analysis ready`);
+      
+      const duration = recordingTime;
+      const durationText = duration < 60 
+        ? `${duration} second${duration !== 1 ? 's' : ''}` 
+        : `${Math.floor(duration / 60)} min ${duration % 60} sec`;
+      
+      if (duration < 30) {
+        toast.warning(`Short recording: ${durationText} captured. Results may have limited accuracy.`);
+      } else {
+        toast.success(`Recording complete: ${stepCount} steps in ${durationText}`);
+      }
     } else {
-      toast.error('Not enough data captured');
+      toast.error('Recording too short - need at least a few samples');
     }
   };
 
@@ -667,6 +678,10 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
 
   const copyMetricsToClipboard = async () => {
     const report = generateShareableReport();
+    const durationCaveat = report.durationSeconds < 30 
+      ? '\n⚠️ NOTE: Short recording duration - results may have limited accuracy.\n' 
+      : '';
+    
     const text = `
 GAIT ANALYSIS REPORT
 ====================
@@ -674,7 +689,7 @@ Patient: ${report.patientName} (${report.patientId})
 Time: ${new Date(report.timestamp).toLocaleString()}
 Test Duration: ${report.testDuration}
 Steps: ${report.stepCount}
-
+${durationCaveat}
 BASIC METRICS
 • Cadence: ${report.metrics.basic.cadence} steps/min
 • Speed: ${report.metrics.basic.speed} m/s
@@ -961,7 +976,18 @@ BAND POWER
               <CardTitle className="text-sm flex items-center gap-2">
                 <BarChart3 className="h-4 w-4 text-primary" />
                 Analysis Summary
+                <Badge variant="outline" className="ml-auto text-xs">
+                  {recordingTime < 60 
+                    ? `${recordingTime}s recorded` 
+                    : `${Math.floor(recordingTime / 60)}m ${recordingTime % 60}s recorded`}
+                </Badge>
               </CardTitle>
+              {recordingTime < 30 && (
+                <p className="text-xs text-amber-600 dark:text-amber-400 flex items-center gap-1 mt-1">
+                  <AlertTriangle className="h-3 w-3" />
+                  Short recording - results may have limited accuracy
+                </p>
+              )}
             </CardHeader>
             <CardContent className="space-y-3">
               {/* Key Findings */}
