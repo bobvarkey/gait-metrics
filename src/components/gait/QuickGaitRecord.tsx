@@ -20,6 +20,7 @@ import {
 } from '@/utils/signalProcessing';
 import { GaitSession, GaitSessionMetrics, BandPowerPoint } from '@/types/gaitSession';
 import { useGaitSessions } from '@/hooks/useGaitSessions';
+import { SensorTest } from './SensorTest';
 
 const SAMPLE_RATE = 60;
 const PEAK_THRESHOLD = 0.8;
@@ -809,6 +810,9 @@ BAND POWER
             <RotateCcw className="h-4 w-4" />
             Reset
           </Button>
+          
+          {/* Sensor Test */}
+          <SensorTest />
           
           {/* Analyse Now Button */}
           <Button 
