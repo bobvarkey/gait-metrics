@@ -5,7 +5,7 @@ import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { Play, Square, Save, RotateCcw, Activity, AlertCircle, CheckCircle2, Footprints, Scale, RotateCw, Share2, Copy, Clock, BarChart3, TrendingUp, TrendingDown, Minus, AlertTriangle, ExternalLink, Target, ChevronDown, Volume2, Plus, Trash2, ArrowUp, ArrowDown, FileText } from 'lucide-react';
+import { Play, Square, Save, RotateCcw, Activity, AlertCircle, CheckCircle2, Footprints, Scale, RotateCw, Share2, Copy, Clock, BarChart3, TrendingUp, TrendingDown, Minus, AlertTriangle, ExternalLink, Target, ChevronDown, Volume2, Plus, Trash2, ArrowUp, ArrowDown, FileText, Download, Mail } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
@@ -1043,6 +1043,189 @@ STAIR CLIMBING
     }
   };
 
+  // Generate and download CSV file
+  const downloadCSV = () => {
+    const report = generateShareableReport();
+    
+    // Create CSV content with headers and values
+    const csvRows: string[] = [];
+    
+    // Header info
+    csvRows.push('GAIT ANALYSIS REPORT');
+    csvRows.push(`Patient,${report.patientName}`);
+    csvRows.push(`Patient ID,${report.patientId}`);
+    csvRows.push(`Date/Time,${new Date(report.timestamp).toLocaleString()}`);
+    csvRows.push(`Duration,${report.testDuration}`);
+    csvRows.push(`Total Steps,${report.stepCount}`);
+    csvRows.push('');
+    
+    // Basic Metrics
+    csvRows.push('BASIC METRICS');
+    csvRows.push('Metric,Value,Unit');
+    csvRows.push(`Cadence,${report.metrics.basic.cadence},steps/min`);
+    csvRows.push(`Speed,${report.metrics.basic.speed},m/s`);
+    csvRows.push(`Step Length,${report.metrics.basic.stepLength},m`);
+    csvRows.push(`Stride Length,${report.metrics.basic.strideLength},m`);
+    csvRows.push(`Distance,${report.metrics.basic.walkDistance},m`);
+    csvRows.push(`Step Time Variability,${report.metrics.basic.stepTimeVariability},%`);
+    csvRows.push('');
+    
+    // Symmetry Metrics
+    csvRows.push('SYMMETRY METRICS');
+    csvRows.push('Metric,Value,Unit');
+    csvRows.push(`Walking Asymmetry,${report.metrics.symmetry.walkingAsymmetry},%`);
+    csvRows.push(`L-R Timing Difference,${report.metrics.symmetry.leftRightTimingDiff},%`);
+    csvRows.push(`Phase Coordination Index,${report.metrics.symmetry.phaseCoordinationIndex},%`);
+    csvRows.push('');
+    
+    // Stability Metrics
+    csvRows.push('STABILITY METRICS');
+    csvRows.push('Metric,Value,Unit');
+    csvRows.push(`Vertical RMS,${report.metrics.stability.verticalRMS},m/s²`);
+    csvRows.push(`Anteroposterior RMS,${report.metrics.stability.anteroposteriorRMS},m/s²`);
+    csvRows.push(`Mediolateral RMS,${report.metrics.stability.mediolateralRMS},m/s²`);
+    csvRows.push(`Mediolateral Sway Index,${report.metrics.stability.mediolateralSwayIndex},`);
+    csvRows.push(`Harmonic Ratio,${report.metrics.stability.harmonicRatio},`);
+    csvRows.push(`Step Regularity,${report.metrics.stability.stepRegularity},`);
+    csvRows.push('');
+    
+    // Turning Metrics
+    csvRows.push('TURNING METRICS');
+    csvRows.push('Metric,Value,Unit');
+    csvRows.push(`Turn Detected,${report.metrics.turning.turnDetected ? 'Yes' : 'No'},`);
+    csvRows.push(`Turn Duration,${report.metrics.turning.turnDuration},s`);
+    csvRows.push(`Turn Velocity,${report.metrics.turning.turnVelocity},°/s`);
+    csvRows.push(`Gait Initiation Delay,${report.metrics.turning.gaitInitiationDelay},ms`);
+    csvRows.push('');
+    
+    // Band Power
+    csvRows.push('BAND POWER');
+    csvRows.push('Band,Value');
+    csvRows.push(`Gait (0.5-3 Hz),${report.metrics.bandPower.gait}`);
+    csvRows.push(`Tremor (3-8 Hz),${report.metrics.bandPower.tremor}`);
+    
+    // Stair Climbing (if detected)
+    if (report.metrics.stairClimbing) {
+      csvRows.push('');
+      csvRows.push('STAIR CLIMBING');
+      csvRows.push('Metric,Value,Unit');
+      csvRows.push(`Ascent Steps,${report.metrics.stairClimbing.ascentSteps},steps`);
+      csvRows.push(`Ascent Speed,${report.metrics.stairClimbing.ascentSpeed},steps/s`);
+      csvRows.push(`Descent Steps,${report.metrics.stairClimbing.descentSteps},steps`);
+      csvRows.push(`Descent Speed,${report.metrics.stairClimbing.descentSpeed},steps/s`);
+    }
+    
+    // Raw accelerometer data summary
+    if (correctedReadingsRef.current.length > 0) {
+      csvRows.push('');
+      csvRows.push('RAW DATA SUMMARY');
+      csvRows.push(`Total Samples,${correctedReadingsRef.current.length}`);
+      csvRows.push(`Sample Rate,${SAMPLE_RATE},Hz`);
+    }
+    
+    const csvContent = csvRows.join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.setAttribute('href', url);
+    link.setAttribute('download', `gait_analysis_${report.patientName.replace(/\s+/g, '_')}_${new Date().toISOString().split('T')[0]}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    
+    toast.success('CSV file downloaded!');
+  };
+
+  // Download raw accelerometer data as CSV
+  const downloadRawDataCSV = () => {
+    if (correctedReadingsRef.current.length === 0) {
+      toast.error('No raw data available');
+      return;
+    }
+    
+    const csvRows: string[] = [];
+    csvRows.push('Timestamp,X (m/s²),Y (m/s²),Z (m/s²),Magnitude (m/s²)');
+    
+    correctedReadingsRef.current.forEach(reading => {
+      csvRows.push(`${reading.timestamp},${reading.x.toFixed(6)},${reading.y.toFixed(6)},${reading.z.toFixed(6)},${reading.magnitude.toFixed(6)}`);
+    });
+    
+    const csvContent = csvRows.join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.setAttribute('href', url);
+    link.setAttribute('download', `gait_raw_data_${new Date().toISOString().split('T')[0]}_${Date.now()}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    
+    toast.success('Raw data CSV downloaded!');
+  };
+
+  // Email state
+  const [emailDialogOpen, setEmailDialogOpen] = useState(false);
+  const [recipientEmail, setRecipientEmail] = useState('');
+  const [sendingEmail, setSendingEmail] = useState(false);
+
+  // Share via email (opens email client)
+  const shareViaEmail = () => {
+    const report = generateShareableReport();
+    const durationCaveat = report.durationSeconds < 30 
+      ? '\n⚠️ NOTE: Short recording duration - results may have limited accuracy.\n' 
+      : '';
+    
+    const subject = encodeURIComponent(`Gait Analysis Report - ${report.patientName} - ${new Date(report.timestamp).toLocaleDateString()}`);
+    
+    const body = encodeURIComponent(`
+GAIT ANALYSIS REPORT
+====================
+Patient: ${report.patientName} (${report.patientId})
+Time: ${new Date(report.timestamp).toLocaleString()}
+Test Duration: ${report.testDuration}
+Steps: ${report.stepCount}
+${durationCaveat}
+BASIC METRICS
+• Cadence: ${report.metrics.basic.cadence} steps/min
+• Speed: ${report.metrics.basic.speed} m/s
+• Step Length: ${report.metrics.basic.stepLength} m
+• Stride Length: ${report.metrics.basic.strideLength} m
+• Distance: ${report.metrics.basic.walkDistance} m
+• Step CV: ${report.metrics.basic.stepTimeVariability}%
+
+SYMMETRY
+• Walking Asymmetry: ${report.metrics.symmetry.walkingAsymmetry}%
+• L-R Timing Diff: ${report.metrics.symmetry.leftRightTimingDiff}%
+• Phase Coordination: ${report.metrics.symmetry.phaseCoordinationIndex}%
+
+STABILITY
+• Vertical RMS: ${report.metrics.stability.verticalRMS} m/s²
+• ML Sway Index: ${report.metrics.stability.mediolateralSwayIndex}
+• Harmonic Ratio: ${report.metrics.stability.harmonicRatio}
+• Step Regularity: ${report.metrics.stability.stepRegularity}
+
+TURNING
+• Turn Detected: ${report.metrics.turning.turnDetected ? 'Yes' : 'No'}
+• Gait Init Delay: ${report.metrics.turning.gaitInitiationDelay} ms
+
+BAND POWER
+• Gait (0.5-3 Hz): ${report.metrics.bandPower.gait}
+• Tremor (3-8 Hz): ${report.metrics.bandPower.tremor}
+${report.metrics.stairClimbing ? `
+STAIR CLIMBING
+• Ascent: ${report.metrics.stairClimbing.ascentSteps} steps (${report.metrics.stairClimbing.ascentSpeed} steps/s)
+• Descent: ${report.metrics.stairClimbing.descentSteps} steps (${report.metrics.stairClimbing.descentSpeed} steps/s)
+` : ''}
+---
+Generated by GaitMetrics
+`.trim());
+    
+    window.location.href = `mailto:?subject=${subject}&body=${body}`;
+    toast.success('Opening email client...');
+  };
+
   useEffect(() => {
     return () => {
       window.removeEventListener('devicemotion', handleMotionEvent);
@@ -1427,14 +1610,42 @@ STAIR CLIMBING
                   </div>
                 </div>
 
-                <div className="flex gap-2">
-                  <Button onClick={copyMetricsToClipboard} className="flex-1 gap-2">
-                    <Copy className="h-4 w-4" />
-                    Copy Report
-                  </Button>
-                  <Button onClick={copyJsonToClipboard} variant="outline" className="flex-1 gap-2">
-                    <Copy className="h-4 w-4" />
-                    Copy JSON
+                {/* Copy Options */}
+                <div className="space-y-2">
+                  <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Copy to Clipboard</h4>
+                  <div className="flex gap-2">
+                    <Button onClick={copyMetricsToClipboard} className="flex-1 gap-2" size="sm">
+                      <Copy className="h-4 w-4" />
+                      Copy Report
+                    </Button>
+                    <Button onClick={copyJsonToClipboard} variant="outline" className="flex-1 gap-2" size="sm">
+                      <Copy className="h-4 w-4" />
+                      Copy JSON
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Download Options */}
+                <div className="space-y-2">
+                  <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Download Files</h4>
+                  <div className="flex gap-2">
+                    <Button onClick={downloadCSV} variant="outline" className="flex-1 gap-2" size="sm">
+                      <Download className="h-4 w-4" />
+                      Summary CSV
+                    </Button>
+                    <Button onClick={downloadRawDataCSV} variant="outline" className="flex-1 gap-2" size="sm">
+                      <Download className="h-4 w-4" />
+                      Raw Data CSV
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Share via Email */}
+                <div className="space-y-2">
+                  <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Share</h4>
+                  <Button onClick={shareViaEmail} variant="outline" className="w-full gap-2" size="sm">
+                    <Mail className="h-4 w-4" />
+                    Share via Email
                   </Button>
                 </div>
                 
