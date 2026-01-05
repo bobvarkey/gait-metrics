@@ -31,8 +31,10 @@ import { useGaitSessions } from '@/hooks/useGaitSessions';
 import { SensorTest } from './SensorTest';
 
 const SAMPLE_RATE = 60;
-const PEAK_THRESHOLD = 0.8;
-const MIN_PEAK_DISTANCE = 15;
+// Improved step detection parameters for iPhone
+const PEAK_THRESHOLD = 0.4; // Lower threshold for better sensitivity
+const MIN_PEAK_DISTANCE = 20; // ~333ms min step interval at 60Hz
+const ADAPTIVE_WINDOW = 30; // Samples for adaptive threshold calculation
 
 interface QuickGaitRecordProps {
   onSessionSaved?: (sessionId: string) => void;
@@ -98,7 +100,7 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
   const [isAnalysing, setIsAnalysing] = useState(false);
   const [analysisComplete, setAnalysisComplete] = useState(false);
   const [countdownActive, setCountdownActive] = useState(false);
-  const [countdownValue, setCountdownValue] = useState(3);
+  const [countdownValue, setCountdownValue] = useState(10);
   const [showCountdownOption, setShowCountdownOption] = useState(true);
   
   const RECOMMENDED_DURATION = 30; // seconds for reliable results
@@ -415,30 +417,57 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
     rawReadingsRef.current.push(reading);
     correctedReadingsRef.current.push(corrected);
 
-    // Detect steps
-    if (correctedReadingsRef.current.length > 20) {
-      const magnitudes = correctedReadingsRef.current.slice(-50).map(r => r.magnitude);
-      const peaks = detectPeaks(magnitudes, PEAK_THRESHOLD, MIN_PEAK_DISTANCE);
-      if (peaks.length > 0 && peaks[peaks.length - 1] > magnitudes.length - 5) {
-        setStepCount(c => c + 1);
-        peakIndicesRef.current.push(correctedReadingsRef.current.length - 1);
-        stepTimestampsRef.current.push(timestamp);
+    // Improved step detection with adaptive thresholding for iPhone
+    if (correctedReadingsRef.current.length > ADAPTIVE_WINDOW) {
+      const recentMagnitudes = correctedReadingsRef.current.slice(-ADAPTIVE_WINDOW).map(r => r.magnitude);
+      
+      // Calculate adaptive threshold based on recent signal characteristics
+      const mean = recentMagnitudes.reduce((s, v) => s + v, 0) / recentMagnitudes.length;
+      const variance = recentMagnitudes.reduce((s, v) => s + Math.pow(v - mean, 2), 0) / recentMagnitudes.length;
+      const stdDev = Math.sqrt(variance);
+      
+      // Adaptive threshold: mean + 0.8 * stdDev, but clamp between reasonable bounds
+      const adaptiveThreshold = Math.max(PEAK_THRESHOLD, Math.min(mean + 0.8 * stdDev, 2.0));
+      
+      // Use a larger sliding window for peak detection
+      const magnitudes = correctedReadingsRef.current.slice(-60).map(r => r.magnitude);
+      const peaks = detectPeaks(magnitudes, adaptiveThreshold, MIN_PEAK_DISTANCE);
+      
+      // Check if a new peak was detected in the last few samples
+      if (peaks.length > 0) {
+        const latestPeakLocalIdx = peaks[peaks.length - 1];
+        const latestPeakGlobalIdx = correctedReadingsRef.current.length - 60 + latestPeakLocalIdx;
         
-        // Haptic feedback on step detection
-        if (navigator.vibrate) {
-          navigator.vibrate(20);
-        }
+        // Only count if this is a new peak (not already recorded) and recent
+        const isNewPeak = !peakIndicesRef.current.includes(latestPeakGlobalIdx) && 
+                          latestPeakLocalIdx > magnitudes.length - 8;
         
-        // Audio feedback (beep) for iOS and other devices
-        playStepBeep();
+        // Additional validation: check minimum time since last step
+        const lastStepTime = stepTimestampsRef.current[stepTimestampsRef.current.length - 1] || 0;
+        const minStepInterval = 300; // 300ms minimum between steps (max 200 steps/min)
+        const timeSinceLastStep = timestamp - lastStepTime;
         
-        // Visual pulse animation
-        setStepPulse(true);
-        setTimeout(() => setStepPulse(false), 150);
-        
-        // Track gait initiation
-        if (gaitStartedRef.current === null && peakIndicesRef.current.length === 1) {
-          gaitStartedRef.current = timestamp - startTimeRef.current;
+        if (isNewPeak && timeSinceLastStep > minStepInterval) {
+          setStepCount(c => c + 1);
+          peakIndicesRef.current.push(latestPeakGlobalIdx);
+          stepTimestampsRef.current.push(timestamp);
+          
+          // Haptic feedback on step detection
+          if (navigator.vibrate) {
+            navigator.vibrate(20);
+          }
+          
+          // Audio feedback (beep) for iOS and other devices
+          playStepBeep();
+          
+          // Visual pulse animation
+          setStepPulse(true);
+          setTimeout(() => setStepPulse(false), 150);
+          
+          // Track gait initiation
+          if (gaitStartedRef.current === null && peakIndicesRef.current.length === 1) {
+            gaitStartedRef.current = timestamp - startTimeRef.current;
+          }
         }
       }
     }
@@ -631,7 +660,7 @@ export function QuickGaitRecord({ onSessionSaved, patientId, patientName }: Quic
     }
 
     setCountdownActive(true);
-    setCountdownValue(3);
+    setCountdownValue(10);
     
     // Countdown sequence
     playCountdownBeep(false);
@@ -1297,7 +1326,7 @@ STAIR CLIMBING
             <>
               <Button onClick={startWithCountdown} size="sm" className="gap-2">
                 <Play className="h-4 w-4" />
-                {hasPermission === null ? 'Grant & Start (3s countdown)' : 'Start (3s)'}
+                {hasPermission === null ? 'Grant & Start (10s countdown)' : 'Start (10s)'}
               </Button>
               <Button onClick={startRecording} size="sm" variant="outline" className="gap-2">
                 <Play className="h-4 w-4" />
