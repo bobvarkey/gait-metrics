@@ -2,49 +2,73 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
-import { Progress } from '@/components/ui/progress';
-import {
-  Activity,
-  Play,
-  Square,
-  RotateCcw,
-  AlertTriangle,
-  CheckCircle2,
-  Smartphone,
-  Waves,
-  Info,
-} from 'lucide-react';
+import { HoverTip } from '@/components/ui/hover-tip';
+import { Check, Copy, Download, Play, RotateCcw, Smartphone, Square, Waves } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useToast } from '@/hooks/use-toast';
-import { TremorReading, TremorAnalysis } from '@/types/assessment';
+import { TremorReading } from '@/types/assessment';
+import { analyseMotionSamples, TremorRecordingResult } from '@/lib/spectrum';
+import { phoneTremorText } from '@/lib/resultText';
+import { copyToClipboard, downloadText } from '@/lib/download';
 import {
-  LineChart,
+  CartesianGrid,
   Line,
+  LineChart,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
   XAxis,
   YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
 } from 'recharts';
 
 type RecordingPhase = 'ready' | 'countdown' | 'recording' | 'analyzing' | 'completed';
 
 const RECORDING_DURATION = 30; // seconds
-const SAMPLE_RATE = 60; // Hz
+
+const PLACEMENT_TIP =
+  'Place the phone firmly against the thigh while standing. Stand still for the 30 second recording, legs straight and weight evenly distributed.';
+
+const TIPS = {
+  frequency:
+    'Frequency of the maximum of the summed x, y and z Welch power spectrum (linearly detrended, Hann window of 4 s, 50 % overlap) inside the 2-15 Hz band that is a true local maximum, refined by parabolic interpolation on log power. Empty when there is no in-band peak.',
+  rms: 'Square root of the summed x, y and z Welch power spectral density integrated over the band (equals the root-mean-square of the in-band acceleration). Gravity and slow drift are removed by the detrend.',
+  band: 'Power inside the band divided by the total power above 0 Hz (detrended spectrum).',
+  stability:
+    'The recording is split into 4 s windows with 50 % overlap; each window\'s dominant in-band frequency is found. Reported: SD and coefficient of variation of those frequencies, and the share of windows within ±1 Hz of the whole-recording dominant frequency.',
+  rate: 'Median interval between motion-sensor samples. The samples are resampled to this uniform rate before the spectrum is computed. The recording is rejected below 31 Hz because the 15 Hz band edge could not be measured.',
+};
+
+const axisTick = { fontSize: 11, fill: 'hsl(var(--muted-foreground))' };
+const tooltipStyle = {
+  backgroundColor: 'hsl(var(--card))',
+  border: '1px solid hsl(var(--border))',
+  borderRadius: 8,
+  fontSize: 12,
+};
+
+function Row({ label, tip, value }: { label: string; tip?: string; value: string }) {
+  return (
+    <div className="flex items-baseline justify-between gap-4 py-2 border-b border-border/60 last:border-0">
+      <span className="text-sm text-muted-foreground">
+        <HoverTip tip={tip}>{label}</HoverTip>
+      </span>
+      <span className="text-sm font-medium tabular-nums text-right">{value}</span>
+    </div>
+  );
+}
 
 const TremorAssessment = () => {
   const { toast } = useToast();
   const [phase, setPhase] = useState<RecordingPhase>('ready');
   const [countdown, setCountdown] = useState(3);
   const [timeRemaining, setTimeRemaining] = useState(RECORDING_DURATION);
-  const [readings, setReadings] = useState<TremorReading[]>([]);
-  const [analysis, setAnalysis] = useState<TremorAnalysis | null>(null);
+  const [result, setResult] = useState<TremorRecordingResult | null>(null);
   const [hasMotionPermission, setHasMotionPermission] = useState<boolean | null>(null);
+  const [copied, setCopied] = useState(false);
 
   const recordingRef = useRef<boolean>(false);
   const readingsRef = useRef<TremorReading[]>([]);
-  const intervalRef = useRef<NodeJS.Timeout | null>(null);
+  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // Check if DeviceMotion is available
   useEffect(() => {
@@ -88,17 +112,14 @@ const TremorAssessment = () => {
     const x = acceleration.x || 0;
     const y = acceleration.y || 0;
     const z = acceleration.z || 0;
-    const magnitude = Math.sqrt(x * x + y * y + z * z);
 
-    const reading: TremorReading = {
-      timestamp: Date.now(),
+    readingsRef.current.push({
+      timestamp: performance.now(),
       x,
       y,
       z,
-      magnitude,
-    };
-
-    readingsRef.current.push(reading);
+      magnitude: Math.sqrt(x * x + y * y + z * z),
+    });
   }, []);
 
   const startRecording = async () => {
@@ -138,10 +159,8 @@ const TremorAssessment = () => {
     readingsRef.current = [];
     recordingRef.current = true;
 
-    // Add motion listener
     window.addEventListener('devicemotion', handleMotionEvent);
 
-    // Timer for recording duration
     intervalRef.current = setInterval(() => {
       setTimeRemaining((prev) => {
         if (prev <= 1) {
@@ -153,23 +172,6 @@ const TremorAssessment = () => {
     }, 1000);
   };
 
-  const stopRecording = useCallback(() => {
-    recordingRef.current = false;
-    window.removeEventListener('devicemotion', handleMotionEvent);
-
-    if (intervalRef.current) {
-      clearInterval(intervalRef.current);
-    }
-
-    setReadings([...readingsRef.current]);
-    setPhase('analyzing');
-
-    // Analyze the data
-    setTimeout(() => {
-      analyzeReadings(readingsRef.current);
-    }, 1000);
-  }, [handleMotionEvent]);
-
   const analyzeReadings = (data: TremorReading[]) => {
     if (data.length === 0) {
       setPhase('ready');
@@ -180,200 +182,131 @@ const TremorAssessment = () => {
       });
       return;
     }
-
-    // Calculate statistics
-    const magnitudes = data.map((r) => r.magnitude);
-    const avgMagnitude = magnitudes.reduce((a, b) => a + b, 0) / magnitudes.length;
-    const peakMagnitude = Math.max(...magnitudes);
-
-    // Simple frequency estimation using zero crossings
-    const detrended = magnitudes.map((m) => m - avgMagnitude);
-    let zeroCrossings = 0;
-    for (let i = 1; i < detrended.length; i++) {
-      if ((detrended[i] >= 0 && detrended[i - 1] < 0) || (detrended[i] < 0 && detrended[i - 1] >= 0)) {
-        zeroCrossings++;
-      }
+    const res = analyseMotionSamples(data.map((r) => ({ t: r.timestamp / 1000, x: r.x, y: r.y, z: r.z })));
+    if ('error' in res) {
+      setPhase('ready');
+      toast({ title: 'Recording rejected', description: res.error, variant: 'destructive' });
+      return;
     }
-
-    const durationSeconds = (data[data.length - 1].timestamp - data[0].timestamp) / 1000;
-    const dominantFrequency = zeroCrossings / (2 * durationSeconds);
-
-    // Determine tremor type based on frequency
-    let tremorType: TremorAnalysis['tremorType'] = 'none';
-    let tremorDetected = false;
-    let confidenceScore = 0;
-
-    // Calculate variance for tremor detection
-    const variance = magnitudes.reduce((sum, m) => sum + Math.pow(m - avgMagnitude, 2), 0) / magnitudes.length;
-    const stdDev = Math.sqrt(variance);
-
-    if (stdDev > 0.5) {
-      tremorDetected = true;
-
-      if (dominantFrequency >= 13 && dominantFrequency <= 18) {
-        tremorType = 'orthostatic';
-        confidenceScore = 0.85;
-      } else if (dominantFrequency >= 4 && dominantFrequency <= 6) {
-        tremorType = 'parkinsonian';
-        confidenceScore = 0.75;
-      } else if (dominantFrequency >= 8 && dominantFrequency <= 12) {
-        tremorType = 'essential';
-        confidenceScore = 0.7;
-      } else if (dominantFrequency >= 6 && dominantFrequency <= 10) {
-        tremorType = 'physiological';
-        confidenceScore = 0.6;
-      }
-    }
-
-    const result: TremorAnalysis = {
-      id: `tr-${Date.now()}`,
-      patientId: 'p-001',
-      readings: data,
-      duration: durationSeconds,
-      dominantFrequency,
-      peakAmplitude: peakMagnitude,
-      averageAmplitude: avgMagnitude,
-      tremorDetected,
-      tremorType,
-      confidenceScore,
-      timestamp: new Date(),
-    };
-
-    setAnalysis(result);
+    setResult(res);
     setPhase('completed');
   };
+
+  const stopRecording = useCallback(() => {
+    recordingRef.current = false;
+    window.removeEventListener('devicemotion', handleMotionEvent);
+
+    if (intervalRef.current) {
+      clearInterval(intervalRef.current);
+      intervalRef.current = null;
+    }
+
+    setPhase('analyzing');
+    setTimeout(() => analyzeReadings(readingsRef.current), 300);
+  }, [handleMotionEvent]);
+
+  useEffect(
+    () => () => {
+      recordingRef.current = false;
+      window.removeEventListener('devicemotion', handleMotionEvent);
+      if (intervalRef.current) clearInterval(intervalRef.current);
+    },
+    [handleMotionEvent],
+  );
 
   const resetAssessment = () => {
     setPhase('ready');
     setTimeRemaining(RECORDING_DURATION);
-    setReadings([]);
-    setAnalysis(null);
+    setResult(null);
     readingsRef.current = [];
   };
 
   const progressPercent = ((RECORDING_DURATION - timeRemaining) / RECORDING_DURATION) * 100;
 
-  // Prepare chart data (downsample for display)
-  const chartData = readings
-    .filter((_, idx) => idx % 3 === 0)
-    .slice(-200)
-    .map((r, idx) => ({
-      time: idx,
-      magnitude: r.magnitude - 9.8, // Remove gravity
-      x: r.x,
-      y: r.y,
-      z: r.z,
-    }));
+  const spectrumData = result
+    ? result.freqs.map((f, k) => ({ f, p: result.psd[k] })).filter((d) => d.f <= 25)
+    : [];
+  const traceData = result
+    ? result.trace.t
+        .map((t, i) => ({ t, x: result.trace.x[i], y: result.trace.y[i], z: result.trace.z[i] }))
+        .filter((_, i) => i % 2 === 0)
+    : [];
 
-  const tremorTypeLabels = {
-    none: 'No Tremor Detected',
-    physiological: 'Physiological Tremor',
-    orthostatic: 'Orthostatic Tremor',
-    parkinsonian: 'Parkinsonian Tremor',
-    essential: 'Essential Tremor',
-  };
-
-  const tremorTypeDescriptions = {
-    none: 'No significant tremor activity was detected during the recording.',
-    physiological: 'Normal physiological tremor (6-10 Hz) - typically not clinically significant.',
-    orthostatic: 'Characteristic high-frequency tremor (13-18 Hz) associated with orthostatic tremor syndrome.',
-    parkinsonian: 'Low-frequency tremor (4-6 Hz) that may be associated with Parkinson disease.',
-    essential: 'Mid-frequency tremor (8-12 Hz) consistent with essential tremor patterns.',
+  const text = () => (result ? phoneTremorText(result) : '');
+  const copy = async () => {
+    if (await copyToClipboard(text())) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    }
   };
 
   return (
     <DashboardLayout>
       <div className="max-w-4xl mx-auto space-y-6">
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-2xl font-semibold text-foreground">Tremor Assessment</h1>
-            <p className="text-muted-foreground mt-1">
-              Leg tremor detection using accelerometry
-            </p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-2xl font-semibold text-foreground">Tremor Assessment</h1>
+          <div className="flex flex-wrap items-center gap-2">
+            {phase === 'completed' && result && (
+              <>
+                <Button variant="outline" size="sm" onClick={copy}>
+                  {copied ? <Check className="h-4 w-4 mr-2" /> : <Copy className="h-4 w-4 mr-2" />}
+                  Copy
+                </Button>
+                <Button variant="outline" size="sm" onClick={() => downloadText('tremor-results.txt', text() + '\n')}>
+                  <Download className="h-4 w-4 mr-2" />
+                  Export
+                </Button>
+              </>
+            )}
+            {phase !== 'ready' && phase !== 'countdown' && (
+              <Button variant="outline" size="sm" onClick={resetAssessment}>
+                <RotateCcw className="h-4 w-4 mr-2" />
+                Reset
+              </Button>
+            )}
           </div>
-          {phase !== 'ready' && phase !== 'countdown' && (
-            <Button variant="outline" onClick={resetAssessment}>
-              <RotateCcw className="h-4 w-4 mr-2" />
-              Reset
-            </Button>
-          )}
         </div>
 
-        {/* Instructions */}
-        {phase === 'ready' && (
-          <Card className="p-6 bg-accent/30 border-accent animate-fade-in">
-            <div className="flex items-start gap-4">
-              <Info className="h-5 w-5 text-primary mt-0.5" />
-              <div>
-                <h3 className="font-medium text-foreground">Instructions</h3>
-                <ol className="mt-2 space-y-2 text-sm text-muted-foreground list-decimal list-inside">
-                  <li>Place your phone firmly against your thigh while standing</li>
-                  <li>Stand still for the duration of the test (30 seconds)</li>
-                  <li>Keep your legs straight and weight evenly distributed</li>
-                  <li>Try to remain as still as possible during recording</li>
-                </ol>
-              </div>
-            </div>
-          </Card>
-        )}
-
-        {/* Recording Card */}
-        <Card className="p-8 text-center animate-fade-in">
-          {/* Status Badge */}
-          <div className="mb-6">
-            <div
-              className={cn(
-                'inline-flex items-center gap-2 px-3 py-1 rounded-full text-sm font-medium',
-                phase === 'ready' && 'bg-muted text-muted-foreground',
-                phase === 'countdown' && 'bg-status-warning-bg text-status-warning',
-                phase === 'recording' && 'bg-status-critical-bg text-status-critical',
-                phase === 'analyzing' && 'bg-primary/10 text-primary',
-                phase === 'completed' && 'bg-status-normal-bg text-status-normal'
-              )}
-            >
-              {phase === 'ready' && 'Ready to Record'}
-              {phase === 'countdown' && `Starting in ${countdown}...`}
-              {phase === 'recording' && (
-                <>
-                  <span className="h-2 w-2 rounded-full bg-status-critical animate-pulse" />
-                  Recording
-                </>
-              )}
-              {phase === 'analyzing' && 'Analyzing...'}
-              {phase === 'completed' && (
-                <>
-                  <CheckCircle2 className="h-4 w-4" />
-                  Analysis Complete
-                </>
-              )}
-            </div>
-          </div>
-
-          {/* Main Visual */}
-          {(phase === 'ready' || phase === 'countdown') && (
-            <div className="relative w-48 h-48 mx-auto mb-8">
-              <div className="w-full h-full rounded-full bg-muted/50 flex items-center justify-center">
-                {phase === 'countdown' ? (
-                  <span className="text-6xl font-bold text-primary">{countdown}</span>
-                ) : (
-                  <Smartphone className="h-20 w-20 text-muted-foreground" />
+        {phase !== 'completed' && (
+          <Card className="p-8 text-center animate-fade-in">
+            <div className="mb-6">
+              <div
+                className={cn(
+                  'inline-flex items-center gap-2 px-3 py-1 rounded-full text-sm font-medium',
+                  phase === 'ready' && 'bg-muted text-muted-foreground',
+                  phase === 'countdown' && 'bg-status-warning-bg text-status-warning',
+                  phase === 'recording' && 'bg-status-critical-bg text-status-critical',
+                  phase === 'analyzing' && 'bg-primary/10 text-primary',
                 )}
+              >
+                {phase === 'ready' && <HoverTip tip={PLACEMENT_TIP}>Ready</HoverTip>}
+                {phase === 'countdown' && `Starting in ${countdown}...`}
+                {phase === 'recording' && (
+                  <>
+                    <span className="h-2 w-2 rounded-full bg-status-critical animate-pulse" />
+                    Recording
+                  </>
+                )}
+                {phase === 'analyzing' && 'Analyzing...'}
               </div>
             </div>
-          )}
 
-          {phase === 'recording' && (
-            <>
+            {(phase === 'ready' || phase === 'countdown') && (
               <div className="relative w-48 h-48 mx-auto mb-8">
-                <svg className="w-full h-full -rotate-90">
-                  <circle
-                    cx="96"
-                    cy="96"
-                    r="88"
-                    fill="none"
-                    stroke="hsl(var(--muted))"
-                    strokeWidth="8"
-                  />
+                <div className="w-full h-full rounded-full bg-muted/50 flex items-center justify-center">
+                  {phase === 'countdown' ? (
+                    <span className="text-6xl font-bold text-primary">{countdown}</span>
+                  ) : (
+                    <Smartphone className="h-20 w-20 text-muted-foreground" />
+                  )}
+                </div>
+              </div>
+            )}
+
+            {phase === 'recording' && (
+              <div className="relative w-48 h-48 mx-auto mb-8">
+                <svg className="w-full h-full -rotate-90" viewBox="0 0 192 192">
+                  <circle cx="96" cy="96" r="88" fill="none" stroke="hsl(var(--muted))" strokeWidth="8" />
                   <circle
                     cx="96"
                     cy="96"
@@ -390,191 +323,97 @@ const TremorAssessment = () => {
                   <span className="text-4xl font-bold">{timeRemaining}s</span>
                 </div>
               </div>
+            )}
 
-              {/* Live Waveform */}
-              {chartData.length > 0 && (
-                <div className="h-32 mb-6">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <LineChart data={chartData}>
-                      <Line
-                        type="monotone"
-                        dataKey="magnitude"
-                        stroke="hsl(var(--status-critical))"
-                        strokeWidth={1.5}
-                        dot={false}
-                      />
-                    </LineChart>
-                  </ResponsiveContainer>
+            {phase === 'analyzing' && (
+              <div className="w-48 h-48 mx-auto mb-8 flex items-center justify-center">
+                <div className="relative">
+                  <div className="w-24 h-24 border-4 border-primary/30 rounded-full" />
+                  <div className="absolute top-0 left-0 w-24 h-24 border-4 border-t-primary rounded-full animate-spin" />
                 </div>
-              )}
-            </>
-          )}
-
-          {phase === 'analyzing' && (
-            <div className="w-48 h-48 mx-auto mb-8 flex items-center justify-center">
-              <div className="relative">
-                <div className="w-24 h-24 border-4 border-primary/30 rounded-full" />
-                <div className="absolute top-0 left-0 w-24 h-24 border-4 border-t-primary rounded-full animate-spin" />
               </div>
-            </div>
-          )}
+            )}
 
-          {/* Controls */}
-          {phase === 'ready' && (
-            <Button size="lg" onClick={startRecording} className="px-8">
-              <Play className="h-5 w-5 mr-2" />
-              Start Recording
-            </Button>
-          )}
+            {phase === 'ready' && (
+              <Button size="lg" onClick={startRecording} className="px-8">
+                <Play className="h-5 w-5 mr-2" />
+                Start Recording
+              </Button>
+            )}
 
-          {phase === 'recording' && (
-            <Button size="lg" variant="destructive" onClick={stopRecording}>
-              <Square className="h-5 w-5 mr-2" />
-              Stop Early
-            </Button>
-          )}
-        </Card>
+            {phase === 'recording' && (
+              <Button size="lg" variant="destructive" onClick={stopRecording}>
+                <Square className="h-5 w-5 mr-2" />
+                Stop Early
+              </Button>
+            )}
+          </Card>
+        )}
 
-        {/* Results */}
-        {phase === 'completed' && analysis && (
+        {phase === 'completed' && result && (
           <>
-            <Card className="p-6 animate-fade-in">
-              <div className="flex items-center justify-between mb-6">
-                <h3 className="text-lg font-semibold">Analysis Results</h3>
-                <Badge
-                  className={cn(
-                    analysis.tremorDetected
-                      ? analysis.tremorType === 'orthostatic'
-                        ? 'bg-status-warning-bg text-status-warning'
-                        : 'bg-status-critical-bg text-status-critical'
-                      : 'bg-status-normal-bg text-status-normal'
-                  )}
-                >
-                  {analysis.tremorDetected ? 'Tremor Detected' : 'No Tremor'}
-                </Badge>
-              </div>
+            <Card className="px-4 py-2 animate-fade-in">
+              <Row
+                label="Dominant frequency"
+                tip={TIPS.frequency}
+                value={result.dominantFrequencyHz !== null ? `${result.dominantFrequencyHz.toFixed(2)} Hz` : '—'}
+              />
+              <Row label="RMS amplitude" tip={TIPS.rms} value={`${result.rms.toFixed(3)} m/s²`} />
+              {result.bandPowerFraction !== null && (
+                <Row label="Band power fraction" tip={TIPS.band} value={`${(result.bandPowerFraction * 100).toFixed(1)} %`} />
+              )}
+              {result.stability.frequencyHzSd !== null && (
+                <Row label="Frequency SD" tip={TIPS.stability} value={`${result.stability.frequencyHzSd.toFixed(2)} Hz`} />
+              )}
+              {result.stability.frequencyCvPct !== null && (
+                <Row label="Frequency CV" tip={TIPS.stability} value={`${result.stability.frequencyCvPct.toFixed(1)} %`} />
+              )}
+              {result.stability.windowsWithin1HzOfPeakPct !== null && (
+                <Row
+                  label="Windows within 1 Hz of peak"
+                  tip={TIPS.stability}
+                  value={`${result.stability.windowsWithin1HzOfPeakPct.toFixed(0)} %`}
+                />
+              )}
+              <Row label="Duration" value={`${result.durationS.toFixed(1)} s`} />
+              <Row label="Sampling rate" tip={TIPS.rate} value={`${result.fs.toFixed(1)} Hz`} />
+              {result.warnings.map((w) => (
+                <p key={w} className="py-2 text-xs text-muted-foreground border-t border-border/60">
+                  {w}
+                </p>
+              ))}
+            </Card>
 
-              {/* Main Finding */}
-              <div
-                className={cn(
-                  'p-4 rounded-lg mb-6',
-                  analysis.tremorType === 'orthostatic'
-                    ? 'bg-status-warning-bg'
-                    : analysis.tremorDetected
-                    ? 'bg-status-critical-bg'
-                    : 'bg-status-normal-bg'
-                )}
-              >
-                <div className="flex items-start gap-3">
-                  {analysis.tremorDetected ? (
-                    <AlertTriangle
-                      className={cn(
-                        'h-5 w-5 mt-0.5',
-                        analysis.tremorType === 'orthostatic'
-                          ? 'text-status-warning'
-                          : 'text-status-critical'
-                      )}
-                    />
-                  ) : (
-                    <CheckCircle2 className="h-5 w-5 text-status-normal mt-0.5" />
-                  )}
-                  <div>
-                    <p className="font-semibold">{tremorTypeLabels[analysis.tremorType]}</p>
-                    <p className="text-sm mt-1 opacity-80">
-                      {tremorTypeDescriptions[analysis.tremorType]}
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              {/* Metrics Grid */}
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-                <div className="text-center p-4 bg-muted/30 rounded-lg">
-                  <Activity className="h-5 w-5 mx-auto text-primary mb-2" />
-                  <p className="text-xl font-bold">{analysis.dominantFrequency.toFixed(1)}</p>
-                  <p className="text-xs text-muted-foreground">Hz (Frequency)</p>
-                </div>
-                <div className="text-center p-4 bg-muted/30 rounded-lg">
-                  <Waves className="h-5 w-5 mx-auto text-primary mb-2" />
-                  <p className="text-xl font-bold">{analysis.peakAmplitude.toFixed(2)}</p>
-                  <p className="text-xs text-muted-foreground">Peak Amplitude</p>
-                </div>
-                <div className="text-center p-4 bg-muted/30 rounded-lg">
-                  <Activity className="h-5 w-5 mx-auto text-primary mb-2" />
-                  <p className="text-xl font-bold">{(analysis.confidenceScore * 100).toFixed(0)}%</p>
-                  <p className="text-xs text-muted-foreground">Confidence</p>
-                </div>
-                <div className="text-center p-4 bg-muted/30 rounded-lg">
-                  <Activity className="h-5 w-5 mx-auto text-primary mb-2" />
-                  <p className="text-xl font-bold">{analysis.duration.toFixed(1)}s</p>
-                  <p className="text-xs text-muted-foreground">Duration</p>
-                </div>
-              </div>
-
-              {/* Frequency Reference */}
-              <div className="p-4 bg-muted/20 rounded-lg">
-                <h4 className="text-sm font-medium mb-3">Frequency Reference Guide</h4>
-                <div className="space-y-2 text-sm">
-                  <div className="flex items-center justify-between">
-                    <span className="text-muted-foreground">Parkinsonian: 4-6 Hz</span>
-                    <Progress
-                      value={analysis.dominantFrequency >= 4 && analysis.dominantFrequency <= 6 ? 100 : 0}
-                      className="w-20 h-2"
-                    />
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-muted-foreground">Physiological: 6-10 Hz</span>
-                    <Progress
-                      value={analysis.dominantFrequency >= 6 && analysis.dominantFrequency <= 10 ? 100 : 0}
-                      className="w-20 h-2"
-                    />
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-muted-foreground">Essential: 8-12 Hz</span>
-                    <Progress
-                      value={analysis.dominantFrequency >= 8 && analysis.dominantFrequency <= 12 ? 100 : 0}
-                      className="w-20 h-2"
-                    />
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="font-medium">Orthostatic: 13-18 Hz</span>
-                    <Progress
-                      value={analysis.dominantFrequency >= 13 && analysis.dominantFrequency <= 18 ? 100 : 0}
-                      className="w-20 h-2"
-                    />
-                  </div>
-                </div>
+            <Card className="p-4 animate-fade-in">
+              <p className="text-sm text-muted-foreground mb-2">Spectrum</p>
+              <div className="h-[200px]">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={spectrumData} margin={{ left: -8, right: 8, top: 4, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+                    <XAxis dataKey="f" type="number" domain={[0, 25]} tick={axisTick} unit=" Hz" tickFormatter={(v: number) => v.toFixed(0)} />
+                    <YAxis tick={axisTick} tickFormatter={(v: number) => v.toExponential(0)} />
+                    <Tooltip contentStyle={tooltipStyle} labelFormatter={(v: number) => `${v.toFixed(2)} Hz`} formatter={(v: unknown) => (typeof v === 'number' ? v.toExponential(2) : String(v))} />
+                    {result.dominantFrequencyHz !== null && (
+                      <ReferenceLine x={result.dominantFrequencyHz} stroke="hsl(var(--muted-foreground))" strokeDasharray="4 4" />
+                    )}
+                    <Line dataKey="p" name="Power" stroke="hsl(var(--primary))" dot={false} strokeWidth={1.5} isAnimationActive={false} />
+                  </LineChart>
+                </ResponsiveContainer>
               </div>
             </Card>
 
-            {/* Waveform Chart */}
-            <Card className="p-6 animate-fade-in">
-              <h3 className="text-lg font-semibold mb-4">Recorded Waveform</h3>
+            <Card className="p-4 animate-fade-in">
+              <p className="text-sm text-muted-foreground mb-2">Acceleration</p>
               <div className="h-[200px]">
                 <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={chartData}>
+                  <LineChart data={traceData} margin={{ left: -8, right: 8, top: 4, bottom: 0 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
-                    <XAxis
-                      dataKey="time"
-                      tick={{ fontSize: 11 }}
-                      label={{ value: 'Samples', position: 'bottom', fontSize: 11 }}
-                    />
-                    <YAxis tick={{ fontSize: 11 }} />
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: 'hsl(var(--card))',
-                        border: '1px solid hsl(var(--border))',
-                        borderRadius: '8px',
-                      }}
-                    />
-                    <Line
-                      type="monotone"
-                      dataKey="magnitude"
-                      stroke="hsl(var(--primary))"
-                      strokeWidth={1.5}
-                      dot={false}
-                      name="Magnitude"
-                    />
+                    <XAxis dataKey="t" type="number" domain={['dataMin', 'dataMax']} tick={axisTick} unit=" s" tickFormatter={(v: number) => v.toFixed(0)} />
+                    <YAxis tick={axisTick} />
+                    <Tooltip contentStyle={tooltipStyle} labelFormatter={(v: number) => `${v.toFixed(2)} s`} formatter={(v: unknown) => (typeof v === 'number' ? v.toFixed(3) : String(v))} />
+                    <Line dataKey="x" name="x" stroke="hsl(var(--chart-1))" dot={false} strokeWidth={1} isAnimationActive={false} />
+                    <Line dataKey="y" name="y" stroke="hsl(var(--chart-3))" dot={false} strokeWidth={1} isAnimationActive={false} />
+                    <Line dataKey="z" name="z" stroke="hsl(var(--chart-4))" dot={false} strokeWidth={1} isAnimationActive={false} />
                   </LineChart>
                 </ResponsiveContainer>
               </div>

@@ -31,20 +31,6 @@ export interface TremorReading {
   magnitude: number;
 }
 
-export interface TremorAnalysis {
-  id: string;
-  patientId: string;
-  readings: TremorReading[];
-  duration: number; // seconds
-  dominantFrequency: number; // Hz
-  peakAmplitude: number;
-  averageAmplitude: number;
-  tremorDetected: boolean;
-  tremorType: 'none' | 'physiological' | 'orthostatic' | 'parkinsonian' | 'essential';
-  confidenceScore: number; // 0-1
-  timestamp: Date;
-}
-
 export interface ComparisonData {
   metric: string;
   baseline: number;

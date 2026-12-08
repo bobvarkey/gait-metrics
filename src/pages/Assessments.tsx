@@ -39,7 +39,7 @@ const assessmentTypes: AssessmentType[] = [
     id: 'tremor',
     title: 'Tremor Assessment',
     description:
-      'Detect leg tremor using phone accelerometry. Identifies orthostatic tremor (13-18 Hz).',
+      'Measure tremor frequency and amplitude with the phone motion sensor.',
     icon: Waves,
     color: 'bg-chart-4/10 text-chart-4',
     href: '/assessments/tremor',
