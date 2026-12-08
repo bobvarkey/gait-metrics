@@ -324,3 +324,10 @@ cd <repository-name>
 npm i
 npm run dev
 ```
+
+## Video gait analysis (Python)
+
+`pose-gait/` contains a separate Python tool. It takes a side-view walking
+video and produces an annotated MP4, a metrics JSON file and a per-frame CSV,
+using MediaPipe Pose Landmarker Heavy, OpenCV, NumPy and FFmpeg. Measurements
+are calibrated to centimetres. See [pose-gait/README.md](pose-gait/README.md).
