@@ -1,6 +1,7 @@
-# gait-pose: video gait metrics
+# gait-pose: video gait metrics, joint kinematics and tremor
 
-A Python command-line tool that measures walking from a side-view video. It
+A Python command-line tool that measures walking from a side-view video, and
+hand tremor from a hand or arm video. For walking it
 uses **MediaPipe Pose Landmarker Heavy** to track the body and legs in every
 frame. From each frame it takes the needed body points and a segmentation mask
 of the whole body outline. **OpenCV** and **NumPy** do the processing, and
@@ -16,7 +17,11 @@ cd pose-gait
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 gait-pose download-model        # or: scripts/download_model.sh  (~30 MB, not committed)
+gait-pose download-model --hand # hand_landmarker.task (~8 MB), for `gait-pose tremor`
 ```
+
+Plots need matplotlib (installed with the package). The filters and spectra
+are NumPy-only; SciPy is not needed.
 
 You also need FFmpeg (`ffmpeg` and `ffprobe`) on your PATH. The model file goes to
 `pose-gait/models/pose_landmarker_heavy.task`. To use a model stored somewhere
@@ -48,11 +53,143 @@ Outputs, written to `--out-dir`:
 | `<name>_annotated.mp4` | Skeleton and body-outline mask over the video. A live panel shows the timer, speed (m/s), distance, leg travel (cm), step length, ankle gap, step count and knee angles, plus a heel-strike flag. H.264 via FFmpeg, with the source audio kept if there is any. |
 | `<name>_metrics.json` | Summary metrics, every step and stride, gait events, calibration, quality figures, settings, definitions and assumptions. |
 | `<name>_frames.csv` | One row per frame: time, live speed, ankle gap, last leg travel and step length, step count, knee and hip angles, events, and the pixel and cm coordinates and visibility of the hips, knees, ankles, heels and toes. |
+| `<name>_angles.csv` | One row per frame: sagittal hip, knee and ankle angles per side from the 3D world landmarks (`_3d_deg`) and the 2D image (`_2d_deg`), trunk tilt, trunk lateral lean, pelvis obliquity and pelvis rotation. |
+| `<name>_gait_cycles.png` | Hip, knee and ankle angle curves over 0–100 % of the gait cycle, mean ± SD per side, 3D and 2D side by side, with mean toe-off marked. |
+| `<name>_trunk_pelvis.png` | Trunk and pelvis angles over time. |
+| `<name>_markers.trc`, `<name>_angles.mot` | Only with `--opensim`: markers (mm, X forward, Y up, Z right) and angles in OpenSim's text formats. |
 
 Other options: `--direction left|right` (when auto-detection is unreliable),
-`--speed-window`, `--smooth`, `--min-stride`, `--segments` (for speed drop),
+`--speed-window`, `--min-stride`, `--segments` (for speed drop),
 `--no-video`, `--no-swap-fix` and `--pose-cache file.npz` (reuse the pose pass
 when re-running with different calibration or settings).
+
+Filtering and kinematics options: `--filter butterworth|savgol` (default
+butterworth; `savgol` with `--smooth` is the previous behaviour),
+`--cutoff-hz 6`, `--filter-order 2` (per pass), `--good-visibility 0.8`,
+`--segment-tolerance 0.2`, `--no-constrain`, `--no-kinematics`, `--no-plots`
+and `--opensim`.
+
+## Joint kinematics (OpenCap-style, single camera)
+
+[OpenCap](https://www.opencap.ai) records two or more synchronised phones,
+reconstructs 3D markers and fits an OpenSim musculoskeletal model. This tool
+borrows its processing ideas for **one camera and MediaPipe**:
+
+1. **Filtering.** Every landmark coordinate is gap-filled with visibility
+   weighting and low-pass filtered with a zero-lag (forward-backward)
+   Butterworth filter, 6 Hz by default. Points below `--min-visibility` are
+   dropped and interpolated (gaps up to 0.5 s). Points between that and
+   `--good-visibility` are blended with the value interpolated from well-seen
+   neighbours.
+2. **3D angles.** MediaPipe's *world landmarks* (metres, hip-centred, estimated
+   by the model from the single view) give sagittal hip, knee and ankle angles
+   in a body frame: the hip line, and the trunk line made perpendicular to it.
+   This makes them independent of walking direction relative to the camera. The
+   same angles are also computed in the 2D image plane.
+3. **Segment-length checks.** Thigh, shank, foot, rearfoot, forefoot and
+   pelvis-width lengths are reported per side (median, CV, % of frames off by
+   more than 20 % or 2 cm). 3D points on segments outside that range are
+   rejected and re-filled. Each 3D leg chain is then rebuilt at its median
+   segment lengths.
+4. **Gait cycles.** Each side's heel strike to its next heel strike is resampled
+   to 0–100 %. Mean ± SD curves per side and per-cycle peaks, minima, ranges and
+   stance % go in the JSON and the PNG.
+5. **Pelvis and trunk.** Trunk forward tilt (3D and 2D), trunk lateral lean,
+   pelvis obliquity and pelvis rotation (3D). **Sagittal pelvic tilt is not
+   computed**, because MediaPipe has no ASIS or PSIS landmarks.
+6. **OpenSim export (`--opensim`).** A `.trc` with the MediaPipe joints as
+   markers, plus the hip-centre path from the calibrated 2D track so the body
+   travels, and a `.mot` with the angles (`hip_flexion_r`, `knee_angle_r`,
+   `ankle_angle_r`, … with + = flexion/dorsiflexion). These are for viewing or
+   as a starting point. The marker names don't match any OpenSim model's marker
+   set without a custom marker file.
+
+**This is not OpenCap or OpenSim output and it is not validated against
+either.** MediaPipe's depth estimate from one camera is coarse, especially for
+the far leg and the feet (see the segment report). No model is scaled or
+fitted. Ankle angles use the heel-to-toe line with no standing-trial offset
+removed. Treat 3D values as estimates and compare like with like.
+
+Angle conventions (degrees): hip + = flexion (knee in front of the trunk/pelvis
+axis); knee 0 = straight, + = flexion; ankle + = dorsiflexion (0 = shank
+perpendicular to the heel–toe line; frames where that line points backwards are
+treated as tracking failures); trunk tilt + = forward; trunk lean + = towards
+the right; pelvis obliquity + = right hip higher; pelvis rotation + = right hip
+forward, relative to its average.
+
+### Importing OpenCap results
+
+```sh
+gait-pose opencap MarkerData/walk.trc --mot OpenSimData/Kinematics/walk.mot -o oc_out/
+```
+
+This reads OpenCap's downloaded files and runs the same event detection and
+gait metrics on its markers. It uses `RHJC_study`/`RHip`, `RKnee`, `RAnkle`,
+`RHeel`, `RBigToe` and `RShoulder` (and the L versions). The sagittal plane is
+the dominant horizontal walking axis. It plots the `.mot` hip, knee and ankle
+coordinates per gait cycle alongside this tool's marker-based 3D angles. If the
+`.trc` has the ASIS/PSIS study markers, it also reports sagittal pelvic tilt.
+OpenCap itself is not run.
+
+## Tremor (`gait-pose tremor`)
+
+```sh
+gait-pose tremor hands.mp4 --task rest|postural|kinetic -o tremor_out/ \
+    [--ref-points x1,y1,x2,y2 --ref-cm 10 | --hand-length-cm 9.5] [--source hand|pose] [--band 2,15]
+```
+
+MediaPipe **Hand Landmarker** (two hands, VIDEO mode) tracks 21 points per
+hand. With `--source pose` it uses the Pose Landmarker Heavy wrist (or index)
+points instead. Per hand, the tracked point (default: centroid of the wrist and
+four knuckles) goes through these steps: jump removal, gap filling, linear
+detrending, a 2D Welch spectrum (4 s Hann windows) and a zero-lag Butterworth
+band-pass (2–15 Hz by default).
+
+Reported per hand, with definitions in the JSON:
+
+- dominant frequency (Hz), the highest true local maximum of the spectrum in
+  the band
+- RMS displacement in the band, RMS along the principal axis, and sine-equivalent
+  peak-to-peak amplitude, in cm or px
+- principal movement direction in the image
+- band power as a fraction of total power
+- frequency stability across 4 s windows (mean, SD, CV, and % of windows within
+  ±1 Hz of the dominant frequency)
+- coverage and despiked frames
+- warnings when the frame rate limits the band (Nyquist = fps / 2)
+
+It also gives a left/right comparison (frequency difference, RMS ratio and
+symmetry index).
+
+Outputs: `<name>_tremor.json`, `<name>_tremor.csv` (per-frame positions and
+band-passed trace), `<name>_tremor_spectrum.png` (trace, spectrum, spectrogram
+per hand) and `<name>_tremor_annotated.mp4` (hand landmarks, a 1 s motion
+trail, and a panel with live window frequency and scrolling traces).
+
+Calibration, in priority order:
+
+1. `--ref-points` + `--ref-cm`, a known length in the hand's plane.
+2. `--hand-length-cm`, your measured wrist-crease to middle-knuckle length,
+   applied per hand.
+3. Otherwise a **hand-model estimate**. This is the wrist to middle-knuckle
+   length of MediaPipe's hand world landmarks, a model guess and not a
+   measurement. It is labelled as such in the JSON. `--no-hand-model-scale`
+   reports pixels instead.
+
+Handedness: MediaPipe assumes a mirrored (selfie) image. By default the labels
+are swapped for a normal camera facing the subject. Pass `--mirrored` for
+selfie video. Hands are tracked by position from frame to frame, because the
+per-frame labels flip.
+
+**Numbers only.** No diagnostic labels, tremor-type classification, rating-scale
+scores or cutoffs are applied. Limits: 2D only, so motion towards the camera
+isn't seen. Frequencies above fps/2 alias. Compression, motion blur and landmark
+jitter set a noise floor. Slow voluntary movement can still leak into the
+lower band edge in kinetic tasks.
+
+`scripts/render_synthetic_tremor.py hand.jpg out.mp4` renders a validation clip
+of a still hand photo moved at known frequencies and amplitudes, with the ground
+truth in `out.json`.
 
 ## Calibration to centimetres
 
@@ -126,7 +263,9 @@ cutoffs.
   pipeline makes the labels consistent from frame to frame and keeps the
   model's majority labelling. The number of corrected frames is reported under
   `quality`.
-- Angles are projections onto the image plane, not 3D joint angles.
+- `metrics.joint_angles` are projections onto the image plane. The 3D angles under
+  `kinematics` come from MediaPipe's single-camera world landmarks (estimates,
+  see above).
 - Speed, angles and gait events are only reported for frames where every leg
   landmark is inside the frame. Hip angles also need both shoulders in view.
   Events within 0.1 s of a foot leaving the frame are dropped.
@@ -146,4 +285,23 @@ The tests use synthetic walkers, both overground and treadmill, walking left
 and right, at steady speed, slowing down, and with asymmetry. They check
 calibration, gap filling and smoothing, peak finding, left/right swap
 correction, heel-strike and toe-off timing, step and stride lengths, cadence,
-speed, speed drop, symmetry and joint angles. They need only NumPy.
+speed, speed drop, symmetry and joint angles.
+
+They also check:
+
+- Butterworth design and zero-lag filtering (gain at the cutoff, zero phase,
+  and agreement with SciPy when it is installed)
+- visibility-weighted gap filling
+- 3D versus 2D angles on a planar walker, invariance to heading, and a known
+  pelvis obliquity and trunk tilt
+- gait-cycle normalisation against a known curve, stance %, and segment
+  rejection and constraint
+- `.trc`/`.mot` round trips and OpenCap import on a synthetic walker (stride,
+  cadence, speed, pelvic tilt)
+- tremor on known sines: frequency, amplitude, direction, stability, the
+  Nyquist warning, gaps, jumps, left/right, and that no diagnostic labels
+  appear
+- hand-identity tracking when labels flip
+
+They need only NumPy. The matplotlib and SciPy checks are skipped when those
+aren't installed.

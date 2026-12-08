@@ -12,7 +12,7 @@ _SWAP_PAIRS = [(L.SIDE_INDEX["L"][k], L.SIDE_INDEX["R"][k]) for k in ("hip", "kn
 _COST_PAIRS = [(L.SIDE_INDEX["L"][k], L.SIDE_INDEX["R"][k]) for k in ("knee", "ankle", "heel", "toe")]
 
 
-def fix_leg_swaps(lm_px: np.ndarray, max_gap: int = 15) -> tuple[np.ndarray, int]:
+def fix_leg_swaps(lm_px: np.ndarray, max_gap: int = 15, return_mask: bool = False):
     """Correct frame-to-frame left/right leg label flips.
 
     In side views the pose model sometimes swaps the left and right leg labels
@@ -20,7 +20,9 @@ def fix_leg_swaps(lm_px: np.ndarray, max_gap: int = 15) -> tuple[np.ndarray, int
     swapped when that matches a constant-velocity prediction from the previous
     corrected frames better than the original labels. Afterwards, if more than
     half of the frames were swapped, the whole track is inverted so the model's
-    majority labelling is kept. Returns (corrected copy, frames swapped).
+    majority labelling is kept. Returns (corrected copy, frames swapped), plus
+    the per-frame boolean mask of frames whose labels were exchanged when
+    ``return_mask`` is True (to apply the same correction to world landmarks).
     """
     lm = np.array(lm_px, dtype=float, copy=True)
     n = lm.shape[0]
@@ -53,27 +55,45 @@ def fix_leg_swaps(lm_px: np.ndarray, max_gap: int = 15) -> tuple[np.ndarray, int
         prev2 = prev
         prev = lm[i, :, :2].copy()
     valid = np.isfinite(lm[:, li[1], 0])
+    applied = swapped.copy()
     if valid.any() and swapped[valid].mean() > 0.5:
         for a, b in _SWAP_PAIRS:
             lm[:, [a, b]] = lm[:, [b, a]]
+        applied = ~swapped
         swapped = ~swapped & valid
+    if return_mask:
+        return lm, int(swapped.sum()), applied
     return lm, int(swapped.sum())
 
 
 def clean_landmarks(lm_px: np.ndarray, fps: float, cm_per_px: float, min_visibility: float = 0.3,
-                    max_gap_s: float = 0.5, smooth_s: float = 0.15) -> np.ndarray:
+                    max_gap_s: float = 0.5, smooth_s: float = 0.15, method: str = "savgol",
+                    cutoff_hz: float = 6.0, order: int = 2, good_visibility: float = 0.8) -> np.ndarray:
     """Convert raw per-frame landmarks to smoothed centimetre coordinates.
 
     ``lm_px`` has shape (N, 33, 4): x_px, y_px, z, visibility (NaN when no pose).
-    Points below ``min_visibility`` are dropped, gaps up to ``max_gap_s`` are
-    linearly interpolated, and each coordinate is Savitzky-Golay smoothed
-    (order 2, window ``smooth_s``). Returns (N, 33, 2) in cm, image axes
-    (x to the right, y downwards).
+    ``method="savgol"``: points below ``min_visibility`` are dropped, gaps up to
+    ``max_gap_s`` are linearly interpolated, and each coordinate is
+    Savitzky-Golay smoothed (order 2, window ``smooth_s``).
+    ``method="butterworth"``: visibility-weighted gap filling (see
+    filters.visibility_weighted_fill) followed by a zero-lag (forward-backward)
+    Butterworth low-pass at ``cutoff_hz`` (``order`` per pass).
+    Returns (N, 33, 2) in cm, image axes (x to the right, y downwards).
     """
     lm_px = np.asarray(lm_px, dtype=float)
     n = lm_px.shape[0]
     out = np.full((n, lm_px.shape[1], 2), np.nan)
     max_gap = max(1, int(round(max_gap_s * fps)))
+    if method == "butterworth":
+        from .filters import safe_cutoff, smooth_track
+        cutoff, _ = safe_cutoff(cutoff_hz, fps)
+        for j in range(lm_px.shape[1]):
+            for a in range(2):
+                out[:, j, a] = smooth_track(lm_px[:, j, a], lm_px[:, j, 3], fps, cutoff, order, min_visibility,
+                                            good_visibility, max_gap) * cm_per_px
+        return out
+    if method != "savgol":
+        raise ValueError("method must be 'savgol' or 'butterworth'")
     win = max(3, int(round(smooth_s * fps)) | 1)
     vis = lm_px[:, :, 3]
     for j in range(lm_px.shape[1]):
