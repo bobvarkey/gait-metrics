@@ -7,7 +7,8 @@ on:
     paths: ["pose-gait/**", ".github/workflows/pose-gait.yml"]
 
 jobs:
-  test:
+  core:
+    # NumPy-only core (filters, kinematics, metrics, tremor, OpenSim I/O)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -19,3 +20,17 @@ jobs:
           python-version: "3.12"
       - run: pip install numpy pytest
       - run: python -m pytest -q
+
+  reference:
+    # Same tests plus the SciPy filter/Welch comparison and the matplotlib plot smoke test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: pose-gait
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install numpy pytest scipy matplotlib
+      - run: python -m pytest -q -rs

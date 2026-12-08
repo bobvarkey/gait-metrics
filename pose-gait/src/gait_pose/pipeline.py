@@ -12,7 +12,9 @@ from . import __version__
 from . import calibration as C
 from . import landmarks as L
 from .events import detect_events
+from .kin_report import analyse as kin_analyse
 from .kinematics import clean_landmarks, fix_leg_swaps, infer_direction, tracked_in_frame, trunk_in_frame
+from .filters import safe_cutoff
 from .metrics import DEFINITIONS, compute_metrics
 
 ASSUMPTIONS = [
@@ -20,7 +22,7 @@ ASSUMPTIONS = [
     "Side (sagittal) view: the subject walks across the frame, parallel to the image plane, at a roughly constant distance from the camera.",
     "One centimetre scale applies to the whole walking plane; a reference length must lie in that plane (same depth as the subject).",
     "Height calibration uses the segmentation-outline height (90th percentile over frames where the whole outline is inside the frame) as the subject's standing height; posture, footwear and hair change this slightly.",
-    "Joint angles are 2D projections in the image plane, not 3D anatomical angles; the leg further from the camera is partly occluded and its landmarks are less reliable.",
+    "metrics.joint_angles are 2D projections in the image plane; kinematics.angles_3d use MediaPipe's single-camera 3D world landmarks, which are model estimates (depth is the least reliable axis), not OpenCap or OpenSim inverse-kinematics output. The leg further from the camera is partly occluded and its landmarks are less reliable.",
     "Left/right leg labels are made temporally consistent (label flips corrected); the side names follow the pose model's majority labelling.",
     "Live speed, knee angles and gait events are only reported for frames where every leg landmark is tracked inside the frame; hip angles additionally need both shoulders in view.",
     "Constant frame rate is assumed; timing resolution is one frame.",
@@ -53,6 +55,15 @@ class Options:
     quiet: bool = False
     fix_swaps: bool = True
     pose_cache: str | None = None
+    filter: str = "butterworth"
+    cutoff_hz: float = 6.0
+    filter_order: int = 2
+    good_visibility: float = 0.8
+    kinematics: bool = True
+    segment_tolerance: float = 0.2
+    constrain_segments: bool = True
+    plots: bool = True
+    export_opensim: bool = False
 
 
 def _log(opts, msg):
@@ -97,10 +108,16 @@ def run(opts: Options) -> dict:
 
     raw_px = track.landmarks_px
     swaps = 0
+    swap_mask = None
     if opts.fix_swaps:
-        raw_px, swaps = fix_leg_swaps(raw_px)
+        raw_px, swaps, swap_mask = fix_leg_swaps(raw_px, return_mask=True)
         _log(opts, f"[gait-pose] left/right leg label flips corrected in {swaps} frames")
-    lm = clean_landmarks(raw_px, fps, cal.cm_per_px, opts.min_visibility, smooth_s=opts.smooth_s)
+    cutoff, cut_warn = safe_cutoff(opts.cutoff_hz, fps)
+    if cut_warn and opts.filter == "butterworth":
+        _log(opts, f"[gait-pose] warning: {cut_warn}")
+    lm = clean_landmarks(raw_px, fps, cal.cm_per_px, opts.min_visibility, smooth_s=opts.smooth_s,
+                         method=opts.filter, cutoff_hz=cutoff, order=opts.filter_order,
+                         good_visibility=opts.good_visibility)
     if opts.direction == "auto":
         direction = infer_direction(lm)
     else:
@@ -133,6 +150,16 @@ def run(opts: Options) -> dict:
     if opts.write_video:
         files["annotated_mp4"] = str(out_dir / f"{stem}_annotated.mp4")
 
+    kin = None
+    if opts.kinematics:
+        kin = kin_analyse(fps, events, direction, valid, trunk_ok, lm2d=lm, world=track.world,
+                          vis=track.landmarks_px[:, :, 3], swap_mask=swap_mask, cutoff_hz=cutoff,
+                          order=opts.filter_order, min_visibility=opts.min_visibility,
+                          good_visibility=opts.good_visibility, tolerance=opts.segment_tolerance,
+                          constrain=opts.constrain_segments)
+        files.update(write_kinematics_files(kin, out_dir, stem, fps, direction, lm, opts,
+                                            frame_offset=int(round(opts.start_s * fps))))
+
     report = {
         "tool": f"gait-pose {__version__}",
         "model": "MediaPipe Pose Landmarker Heavy (pose_landmarker_heavy.task), VIDEO running mode, segmentation masks on",
@@ -144,13 +171,17 @@ def run(opts: Options) -> dict:
                      "direction_source": opts.direction, "min_visibility": opts.min_visibility,
                      "smooth_s": opts.smooth_s, "speed_window_s": opts.speed_window_s,
                      "min_stride_s": opts.min_stride_s, "prominence_frac": opts.prominence_frac,
-                     "speed_drop_segments": opts.segments},
+                     "speed_drop_segments": opts.segments, "filter": opts.filter,
+                     "cutoff_hz": cutoff if opts.filter == "butterworth" else None,
+                     "filter_order_per_pass": opts.filter_order if opts.filter == "butterworth" else None,
+                     "good_visibility": opts.good_visibility if opts.filter == "butterworth" else None},
         "times_note": "Event and step times are seconds from the start of the analysed clip.",
         "metrics": res.summary,
         "steps": res.steps,
         "strides": res.strides,
         "events": [e.to_dict() for e in events],
         "quality": quality,
+        "kinematics": kin.summary if kin else None,
         "definitions": DEFINITIONS,
         "assumptions": ASSUMPTIONS,
         "outputs": files,
@@ -196,6 +227,34 @@ def run(opts: Options) -> dict:
         if writer:
             _log(opts, f"[gait-pose] wrote {files['annotated_mp4']} (audio {'kept' if writer.audio else 'none'})")
     return report
+
+
+def write_kinematics_files(kin, out_dir: Path, stem: str, fps: float, direction: int, lm2d, opts,
+                           frame_offset: int = 0) -> dict:
+    from .kin_report import mot_columns, opensim_markers, write_angles_csv
+    files = {"angles_csv": str(out_dir / f"{stem}_angles.csv")}
+    write_angles_csv(files["angles_csv"], kin.per_frame, frame_offset)
+    if opts.plots:
+        try:
+            from .plots import plot_cycles, plot_series
+            files["gait_cycles_png"] = plot_cycles(str(out_dir / f"{stem}_gait_cycles.png"), kin.cycles,
+                                                   f"{stem}: sagittal joint angles per gait cycle")
+            ser = {k.replace("_deg", ""): v for k, v in kin.per_frame.items()
+                   if k.startswith(("trunk", "pelvis"))}
+            if ser:
+                files["trunk_pelvis_png"] = plot_series(str(out_dir / f"{stem}_trunk_pelvis.png"),
+                                                        kin.per_frame["time_s"], ser,
+                                                        f"{stem}: trunk and pelvis angles")
+        except ImportError:
+            _log(opts, "[gait-pose] matplotlib not installed; skipping PNG plots")
+    if opts.export_opensim:
+        from .opensim_io import write_mot, write_trc
+        if kin.world is not None:
+            files["trc"] = str(out_dir / f"{stem}_markers.trc")
+            write_trc(files["trc"], opensim_markers(kin.world, direction, lm2d), fps, "mm")
+        files["mot"] = str(out_dir / f"{stem}_angles.mot")
+        write_mot(files["mot"], mot_columns(kin.per_frame), fps, f"{stem} gait-pose angles")
+    return files
 
 
 def _progress(info, opts):
