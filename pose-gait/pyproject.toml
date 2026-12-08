@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gait-pose"
+version = "0.1.0"
+description = "Side-view video gait metrics with MediaPipe Pose Landmarker Heavy, OpenCV, NumPy and FFmpeg"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "mediapipe>=0.10.14",
+  "opencv-contrib-python>=4.8",
+  "numpy>=1.24",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.scripts]
+gait-pose = "gait_pose.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
