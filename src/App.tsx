@@ -15,6 +15,8 @@ import FreeLivingDashboard from "./pages/FreeLivingDashboard";
 import OpenCapAnalysis from "./pages/OpenCapAnalysis";
 import GaitRecording from "./pages/GaitRecording";
 import BalanceTest from "./pages/BalanceTest";
+import BalanceExam from "./pages/BalanceExam";
+import RecordGait from "./pages/RecordGait";
 import MetricsViewer from "./pages/MetricsViewer";
 import SensorLive from "./pages/SensorLive";
 import NotFound from "./pages/NotFound";
@@ -39,6 +41,8 @@ const App = () => (
           <Route path="/opencap" element={<OpenCapAnalysis />} />
           <Route path="/gait-recording" element={<GaitRecording />} />
           <Route path="/balance-test" element={<BalanceTest />} />
+          <Route path="/balance-exam" element={<BalanceExam />} />
+          <Route path="/record-gait" element={<RecordGait />} />
           <Route path="/viewer" element={<MetricsViewer />} />
           <Route path="/sensor-live" element={<SensorLive />} />
           <Route path="/reports" element={<Reports />} />

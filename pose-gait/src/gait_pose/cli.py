@@ -157,7 +157,15 @@ def main(argv=None) -> int:
     dm.add_argument("--force", action="store_true")
     dm.add_argument("--hand", action="store_true", help="download hand_landmarker.task instead")
 
+    from .server import add_serve_parser  # noqa: E402 (added below the other subcommands)
+    add_serve_parser(sub)
+
     args = ap.parse_args(argv)
+
+    if args.cmd == "serve":
+        from .server import serve
+        serve(args.host, args.port, args.data_dir)
+        return 0
 
     if args.cmd == "download-model":
         if args.hand:

@@ -69,6 +69,27 @@ butterworth; `savgol` with `--smooth` is the previous behaviour),
 `--segment-tolerance 0.2`, `--no-constrain`, `--no-kinematics`, `--no-plots`
 and `--opensim`.
 
+## Record from the camera in the web app
+
+The web app's **Record Gait** page (`/record-gait`) records a side-view walk with the device camera and sends the clip to a local service that runs the same analysis.
+
+```sh
+cd pose-gait && source .venv/bin/activate
+gait-pose serve --port 8777 --data-dir ./gait_jobs   # default port 8777
+```
+
+Then open the web app (`npm run dev`, port 8080). To point the page at another address, set `VITE_GAIT_SERVICE_URL`.
+
+The service uses only the Python standard library and needs FFmpeg on the PATH. Browser recordings (webm, or mp4 on Safari) are converted to H.264 mp4 before analysis. Jobs run one at a time, and each job's outputs go to `gait_jobs/<job_id>/out/`.
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /api/health` | Reports whether FFmpeg and the model are available. |
+| `POST /api/analyze?height_cm=172` | Body is the raw video (`Content-Type: video/webm` or `video/mp4`). Also accepts `ref_points=x1,y1,x2,y2&ref_cm=300`, `mode=overground|treadmill` and `direction=auto|left|right`. Returns metrics, kinematics, quality, calibration and file links. |
+| `GET /api/jobs/<job_id>/<file>` | Downloads an output file (annotated mp4, PNG, CSV, JSON). |
+
+Calibration is required: pass `height_cm`, or `ref_points` with `ref_cm`. The whole body must be in view for height calibration. Recordings where it is cut off return a calibration error.
+
 ## Joint kinematics (OpenCap-style, single camera)
 
 [OpenCap](https://www.opencap.ai) records two or more synchronised phones,
