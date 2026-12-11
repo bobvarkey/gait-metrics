@@ -45,7 +45,10 @@ def _ffmpeg_ok() -> bool:
 
 
 def _model_ok() -> bool:
-    from .pose import model_path  # local import keeps startup light
+    try:
+        from .pose import model_path  # local import keeps startup light
+    except ImportError:  # OpenCV/MediaPipe not installed -> pose model unavailable
+        return False
 
     return model_path().exists()
 
